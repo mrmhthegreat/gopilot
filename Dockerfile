@@ -17,7 +17,7 @@ COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/gopilot-master ./cmd/master && \
     CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/gopilot-agent ./cmd/agent
 
-FROM alpine:3.20
+FROM alpine:3.25
 
 RUN apk add --no-cache ca-certificates tzdata && \
     adduser -D -u 1000 gopilot && \
