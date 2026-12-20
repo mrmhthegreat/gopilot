@@ -1,0 +1,105 @@
+{{define "content"}}
+<div class="stats-grid">
+  <div class="stat-card">
+    <div class="stat-label">Total Servers</div>
+    <div class="stat-value" id="stat-servers">-</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Online</div>
+    <div class="stat-value text-success" id="stat-online">-</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Offline</div>
+    <div class="stat-value text-danger" id="stat-offline">-</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Active Sites</div>
+    <div class="stat-value" id="stat-sites">-</div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <div class="card-title">Recent Activity</div>
+    <a href="/audit" class="btn btn-sm btn-secondary">Full audit log</a>
+  </div>
+  <div id="audit-list" class="text-muted" aria-live="polite">
+    <div class="skeleton"></div>
+    <div class="skeleton w-80" style="margin-top:0.5rem"></div>
+    <div class="skeleton w-60" style="margin-top:0.5rem"></div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <div class="card-title">Connected Servers</div>
+    <a href="/servers" class="btn btn-sm btn-secondary">View all</a>
+  </div>
+  <div class="table-scroll">
+    <table>
+      <caption class="sr-caption">Connected servers overview</caption>
+      <thead><tr><th></th><th>Name</th><th>IP</th><th>Status</th><th>Last seen</th></tr></thead>
+      <tbody id="server-list"><tr><td colspan="5"><div class="skeleton"></div></td><td><div class="skeleton"></div></td><td><div class="skeleton"></div></td><td><div class="skeleton"></div></td><td><div class="skeleton"></div></td></tr></tbody>
+    </table>
+  </div>
+</div>
+
+<script nonce="{{.Nonce}}">
+async function loadDashboard() {
+  // GoPilot.api handles session refresh + CSRF; the old code used raw
+  // fetch() with a bogus "Bearer " header.
+  const [ovResp, srvResp] = await Promise.all([
+    GoPilot.api('GET', '/api/servers/overview'),
+    GoPilot.api('GET', '/api/servers?limit=200'),
+  ]);
+  const ov = ovResp.data || {};
+  document.getElementById('stat-servers').textContent = ov.total_servers ?? '-';
+  document.getElementById('stat-online').textContent = ov.online_count ?? '-';
+  document.getElementById('stat-offline').textContent = ov.offline_count ?? '-';
+  document.getElementById('stat-sites').textContent = ov.active_sites ?? '-';
+
+  const auditEl = document.getElementById('audit-list');
+  // Real audit feed: /api/audit exists and is hash-chained — the old page
+  // hardcoded "No recent activity." even though logins, deploys, backups and
+  // security changes are all recorded now.
+  const auditResp = await GoPilot.api('GET', '/api/audit?limit=8');
+  const entries = Array.isArray(auditResp.data) ? auditResp.data : [];
+  if (!entries.length) {
+    auditEl.innerHTML = '<span class="text-muted">No recent activity.</span>';
+  } else {
+    auditEl.innerHTML = entries.map(e => {
+      const cls = e.result === 'failure' || e.result === 'error'
+        ? 'audit-fail' : (e.result === 'success' ? 'audit-ok' : '');
+      return `<div class="audit-row ${cls}">
+        <span class="audit-when text-muted mono">${GoPilot.esc(new Date(e.when).toLocaleTimeString())}</span>
+        <span class="audit-who">${GoPilot.esc(e.who)}</span>
+        <span class="audit-what">${GoPilot.esc(e.what)}</span>
+      </div>`;
+    }).join('');
+  }
+
+  const srvList = srvResp.data || [];
+  const tbody = document.getElementById('server-list');
+  if (!srvList.length) {
+    tbody.innerHTML = '<tr><td colspan="5"><div class="empty-state"><div class="empty-icon">&#128269;</div><div class="empty-title">No servers connected</div><div class="empty-body">Add your first server to start managing sites, deployments, and monitoring.</div><a href="/servers/add" class="btn btn-primary">+ Add Server</a></div></td></tr>';
+    return;
+  }
+  // F13 fix: every dynamic field escaped via GoPilot.esc().
+  tbody.innerHTML = srvList.slice(0, 5).map(s => {
+    const dot = GoPilot.statusDot(s.status);
+    return `<tr><td>${dot}</td><td>${GoPilot.esc(s.name)}</td><td class="mono">${GoPilot.esc(s.ip)}</td><td>${GoPilot.esc(s.status)}</td><td>${GoPilot.timeAgo(s.last_seen_at)}</td></tr>`;
+  }).join('');
+}
+
+// Live updates: refresh the dashboard whenever a real event arrives on the
+// notifications socket (alerts, deploys, servers coming and going).
+GoPilot.notifications.on(function (evt) {
+  if (evt.type === 'alert.created' || evt.type === 'server.online' ||
+      evt.type === 'server.offline' || evt.type === 'deploy.status') {
+    loadDashboard();
+  }
+});
+
+loadDashboard();
+</script>
+{{end}}

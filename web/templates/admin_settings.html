@@ -1,0 +1,78 @@
+{{define "content"}}
+<section class="card">
+  <div class="card-header">
+    <div class="card-title">Global Settings</div>
+    <button type="button" class="btn btn-sm btn-secondary" id="btn-load">Reload</button>
+  </div>
+  <div class="card-body">
+    <form id="admin-settings-form" class="form-stack">
+      <h3>Rate Limiting</h3>
+      <label><span>Anonymous limit (req/min)</span><input type="number" name="rate_limit_anon" min="1"></label>
+      <label><span>Authenticated limit (req/min)</span><input type="number" name="rate_limit_auth" min="1"></label>
+
+      <h3>HTTP</h3>
+      <label class="checkbox-row"><input type="checkbox" name="hsts_preload" value="1"><span>HSTS Preload</span></label>
+      <label><span>Trusted proxies (comma-separated CIDRs)</span><input type="text" name="trusted_proxies" placeholder="10.0.0.0/8, 192.168.0.0/16"></label>
+      <label><span>Session timeout (minutes)</span><input type="number" name="session_timeout_minutes" min="1"></label>
+
+      <h3>Branding</h3>
+      <label><span>Brand name</span><input type="text" name="brand_name"></label>
+
+      <h3>SMTP</h3>
+      <label><span>Host</span><input type="text" name="smtp_host" placeholder="smtp.example.com"></label>
+      <label><span>Port</span><input type="number" name="smtp_port" min="1"></label>
+      <label><span>Username</span><input type="text" name="smtp_user"></label>
+      <label><span>Password (leave ****** to keep existing)</span><input type="password" name="smtp_password"></label>
+      <label><span>From address</span><input type="text" name="smtp_from" placeholder="gopilot@example.com"></label>
+      <label class="checkbox-row"><input type="checkbox" name="smtp_tls" value="1"><span>Require STARTTLS</span></label>
+
+      <div class="button-row">
+        <button type="submit" class="btn btn-primary">Save</button>
+      </div>
+    </form>
+  </div>
+</section>
+
+<script nonce="{{.Nonce}}">
+(function () {
+  'use strict';
+  var api = window.GoPilot.api;
+  var toast = window.GoPilot.toast;
+  var form = document.getElementById('admin-settings-form');
+
+  async function load() {
+    var r = await api('GET', '/api/admin/settings');
+    if (!r.ok) { toast('error', 'failed to load settings'); return; }
+    var s = r.data || {};
+    Object.keys(s).forEach(function (k) {
+      var field = form.elements[k];
+      if (!field) return;
+      if (field.type === 'checkbox') {
+        field.checked = s[k] === '1' || s[k] === 'true';
+      } else {
+        field.value = s[k] || '';
+      }
+    });
+  }
+  form.addEventListener('submit', async function (e) {
+    e.preventDefault();
+    var out = {};
+    Object.keys(form.elements).forEach(function (k) {
+      if (!k || !form.elements[k]) return;
+      var el = form.elements[k];
+      if (typeof el.value === 'undefined') return;
+      if (el.type === 'checkbox') {
+        out[k] = el.checked ? '1' : '0';
+      } else {
+        out[k] = el.value;
+      }
+    });
+    var r = await api('PUT', '/api/admin/settings', { settings: out });
+    if (r.ok) { toast('success', 'Settings saved'); load(); }
+    else { toast('error', r.data?.error?.message || 'save failed'); }
+  });
+  document.getElementById('btn-load').addEventListener('click', load);
+  load();
+})();
+</script>
+{{end}}

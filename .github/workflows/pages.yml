@@ -1,0 +1,86 @@
+name: Pages
+
+# Publishes the website (landing page + documentation) to GitHub Pages.
+# One-time setup: Settings > Pages > Build and deployment > Source: "GitHub Actions".
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "docs/**"
+      - "SECURITY.md"
+      - "CONTRIBUTING.md"
+      - "CHANGELOG.md"
+      - "PRIVACY.md"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Never cancel a deployment half way; queue the next one instead.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build site
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pandoc
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pandoc
+          pandoc --version | head -n 1
+
+      - name: Build
+        run: ./site/build.sh
+
+      - name: Check internal links
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sys, urllib.parse
+          root = pathlib.Path("_site")
+          broken = []
+          for page in root.rglob("*.html"):
+              for ref in re.findall(r'(?:href|src)="([^"]+)"', page.read_text()):
+                  if re.match(r"^(https?:|mailto:|#|data:)", ref):
+                      continue
+                  target = ref.split("#")[0].split("?")[0]
+                  if target in ("", "./"):
+                      continue
+                  path = (page.parent / urllib.parse.unquote(target)).resolve()
+                  if path.is_dir():
+                      path = path / "index.html"
+                  if not path.exists():
+                      broken.append(f"{page}: {ref}")
+          if broken:
+              print("Broken links:", *broken, sep="\n  ")
+              sys.exit(1)
+          print("All internal links resolve.")
+          PY
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    name: Deploy
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,168 @@
+{{define "content"}}
+<div class="banner banner-info">Archives are encrypted with AES-256-GCM when encryption is aes256gcm; the key is vault-encrypted on the master. Restores require typing YES and extract the archive back to its original locations, overwriting current files on the server.</div>
+<div class="toolbar">
+  <button type="button" class="btn btn-primary" data-action="open-modal" data-modal="create-modal" aria-label="Open the create backup form">+ Create Backup</button>
+  <button type="button" class="btn btn-secondary" data-action="reload-backups" aria-label="Refresh the backup list">Refresh</button>
+</div>
+
+<div class="card">
+  <div class="table-scroll">
+    <table>
+      <caption class="sr-caption">Backup jobs for this server</caption>
+      <thead><tr><th>Server</th><th>Type</th><th>Target</th><th>Schedule</th><th>Encryption</th><th>Last run</th><th>Actions</th></tr></thead>
+      <tbody id="backups-list">
+        <tr><td colspan="7"><div class="skeleton"></div></td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="modal-overlay" id="create-modal" role="dialog" aria-modal="true" aria-labelledby="create-modal-title">
+  <div class="modal">
+    <div class="modal-title" id="create-modal-title">Create Backup</div>
+    <label for="bk-server">Server ID</label>
+    <input id="bk-server" type="number" value="{{.ServerID}}" autocomplete="off">
+    <label for="bk-type">Type</label>
+    <select id="bk-type"><option value="files">Files</option><option value="database">Database</option><option value="full">Full server</option></select>
+    <label for="bk-target">Target (absolute path, e.g. /var/www/mysite)</label>
+    <input id="bk-target" placeholder="/var/www/mysite" autocomplete="off">
+    <label for="bk-schedule">Schedule (cron)</label>
+    <input id="bk-schedule" placeholder="0 3 * * *" autocomplete="off" aria-describedby="bk-schedule-note">
+    <div id="bk-schedule-note" class="drop-note">5-field cron expression, e.g. 0 3 * * *. Schedules are evaluated by the master's scheduler.</div>
+    <label for="bk-retention">Retention count</label>
+    <input id="bk-retention" type="number" value="7">
+    <label for="bk-encryption">Encryption</label>
+    <select id="bk-encryption">
+      <option value="aes256gcm">aes256gcm (encrypted, recommended)</option>
+      <option value="none">none (plaintext)</option>
+    </select>
+    <label for="bk-target-type">Target type</label>
+    <select id="bk-target-type"><option value="local">Local</option></select>
+    <div class="drop-note">Only local storage exists today — S3 targets are not implemented.</div>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-primary" data-action="create-backup">Create</button>
+      <button type="button" class="btn btn-secondary" data-action="close-modal" data-modal="create-modal">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<script nonce="{{.Nonce}}">
+const sid = '{{.ServerID}}';
+
+async function load() {
+  const r = await GoPilot.api('GET', `/api/backups?server_id=${encodeURIComponent(sid)}`);
+  const tb = document.getElementById('backups-list');
+  if (!r.ok || !r.data || !r.data.length) {
+    if (!r.ok && r.data && r.data.error) GoPilot.toast('error', r.data.error.message || 'Failed to load backups');
+    tb.innerHTML = '<tr><td colspan="7"><div class="empty-state"><div class="empty-icon">&#128451;</div><div class="empty-title">No backups configured</div><div class="empty-body">Create a backup target — files, a database, or the full server.</div><button type="button" class="btn btn-primary" data-action="open-modal" data-modal="create-modal">+ Create Backup</button></div></td></tr>';
+    return;
+  }
+  // F13 fix: escape all dynamic fields.
+  tb.innerHTML = r.data.map(b => `<tr>
+    <td>${GoPilot.esc(b.server_id)}</td>
+    <td>${GoPilot.esc(b.type)}</td>
+    <td class="mono text-sm">${GoPilot.esc(b.target)}</td>
+    <td class="mono text-sm">${GoPilot.esc(b.schedule || '-')}</td>
+    <td>${b.encryption === 'aes256gcm'
+      ? '<span class="badge badge-success">aes256gcm</span>'
+      : (b.encryption === 'none' ? '<span class="badge badge-warning">none</span>' : GoPilot.esc(b.encryption || '-'))}</td>
+    <td class="text-sm">${GoPilot.timeAgo(b.last_run_at)}</td>
+    <td>
+      <button type="button" class="btn btn-sm btn-secondary" data-action="run-backup" data-id="${encodeURIComponent(b.id)}" aria-label="Run backup job ${GoPilot.esc(String(b.id))} now">Run Now</button>
+      <button type="button" class="btn btn-sm btn-secondary" data-action="backup-files-toggle" data-id="${encodeURIComponent(b.id)}" aria-expanded="false" aria-controls="bk-files-row-${encodeURIComponent(b.id)}" aria-label="Show archive files of backup job ${GoPilot.esc(String(b.id))}">Files</button>
+    </td>
+  </tr>
+  <tr id="bk-files-row-${encodeURIComponent(b.id)}" class="hidden"><td colspan="7"><div id="bk-files-${encodeURIComponent(b.id)}"></div></td></tr>`).join('');
+}
+
+async function create() {
+  const r = await GoPilot.api('POST', '/api/backups', {
+    server_id: parseInt(document.getElementById('bk-server').value, 10),
+    type: document.getElementById('bk-type').value,
+    target: document.getElementById('bk-target').value,
+    schedule: document.getElementById('bk-schedule').value,
+    retention_count: parseInt(document.getElementById('bk-retention').value, 10) || 0,
+    encryption: document.getElementById('bk-encryption').value,
+    target_type: 'local',
+  });
+  if (r.ok) { GoPilot.closeModal('create-modal'); GoPilot.toast('success', 'Backup created'); load(); }
+  else GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'Create failed');
+}
+
+async function runBackup(id, btn) {
+  GoPilot.setLoading(btn, true);
+  GoPilot.toast('info', 'Running backup...');
+  const r = await GoPilot.api('POST', `/api/backups/${id}/run`);
+  GoPilot.setLoading(btn, false);
+  if (r.ok) {
+    const f = r.data || {};
+    const parts = [`Backup archive created: ${f.path || 'archive'}`];
+    if (f.size !== undefined) parts.push(GoPilot.formatBytes(f.size || 0));
+    if (f.encrypted) parts.push('encrypted');
+    GoPilot.toast('success', parts.join(' \u00b7 '));
+    load();
+  } else GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'Run failed');
+}
+
+// --- Per-job archive files (expandable) ---
+async function toggleFiles(btn) {
+  const id = btn.dataset.id;
+  const row = document.getElementById(`bk-files-row-${id}`);
+  if (!row) return;
+  const nowHidden = row.classList.toggle('hidden');
+  btn.setAttribute('aria-expanded', nowHidden ? 'false' : 'true');
+  if (!nowHidden) loadBackupFiles(id);
+}
+
+async function loadBackupFiles(id) {
+  const r = await GoPilot.api('GET', `/api/backups/${id}/files`);
+  const target = `bk-files-${id}`;
+  if (!r.ok || !r.data) {
+    document.getElementById(target).innerHTML =
+      '<div class="drop-note">' + GoPilot.esc((r.data && r.data.error && r.data.error.message) || 'Could not load archive files') + '</div>';
+    return;
+  }
+  const files = r.data.files || [];
+  GoPilot.renderTable(target, [
+    { label: 'Path', render: function (f) { return '<span class="mono text-sm">' + GoPilot.esc(f.path) + '</span>'; } },
+    { label: 'Size', render: function (f) { return GoPilot.formatBytes(f.size || 0); } },
+    { label: 'Encrypted', render: function (f) {
+      return f.encrypted
+        ? '<span class="badge badge-success">aes256gcm</span>'
+        : '<span class="badge badge-warning">plaintext</span>';
+    } },
+    { label: 'Created', render: function (f) { return '<span class="text-sm">' + GoPilot.timeAgo(f.created_at) + '</span>'; } },
+    { label: 'Actions', render: function (f) {
+      return `<button type="button" class="btn btn-sm btn-danger" data-action="restore-backup-file" data-backup="${encodeURIComponent(id)}" data-file="${encodeURIComponent(String(f.id))}" data-path="${GoPilot.esc(f.path)}" aria-label="Restore archive ${GoPilot.esc(f.path)}">Restore</button>`;
+    } },
+  ], files, { caption: 'Backup archives', empty: 'No archives yet — run the backup job first.' });
+}
+
+// Restore requires typing YES (the server enforces confirm === "YES").
+async function restoreFile(backupId, fileId, path) {
+  await GoPilot.confirm('This extracts the archive back to its original locations on the server, overwriting current files.', async function () {
+    const r = await GoPilot.api('POST', `/api/backups/${backupId}/restore`, {
+      file_id: parseInt(fileId, 10), confirm: 'YES',
+    });
+    if (r.ok) { GoPilot.toast('success', 'Restore completed'); loadBackupFiles(backupId); }
+    else GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'Restore failed');
+  }, {
+    title: 'Restore backup',
+    danger: true,
+    okLabel: 'Restore',
+    requireTextToMatch: 'YES',
+    confirmHint: `Archive: ${path}`,
+  });
+}
+
+GoPilot.actions['open-modal'] = function (btn) { GoPilot.openModal(btn.dataset.modal); };
+GoPilot.actions['close-modal'] = function (btn) { GoPilot.closeModal(btn.dataset.modal); };
+GoPilot.actions['create-backup'] = function () { create(); };
+GoPilot.actions['reload-backups'] = function () { load(); };
+GoPilot.actions['run-backup'] = function (btn) { runBackup(btn.dataset.id, btn); };
+GoPilot.actions['backup-files-toggle'] = function (btn) { toggleFiles(btn); };
+GoPilot.actions['restore-backup-file'] = function (btn) { restoreFile(btn.dataset.backup, btn.dataset.file, btn.dataset.path); };
+
+load();
+</script>
+{{end}}

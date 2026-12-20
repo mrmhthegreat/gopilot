@@ -1,0 +1,17 @@
+# Used only when a release has no matching section in CHANGELOG.md
+# (GitHub then generates notes from merged pull requests).
+changelog:
+  exclude:
+    labels: [skip-changelog]
+    authors: [dependabot]
+  categories:
+    - title: Security
+      labels: [security]
+    - title: New features
+      labels: [feature, enhancement]
+    - title: Bug fixes
+      labels: [bug]
+    - title: Documentation
+      labels: [documentation]
+    - title: Other changes
+      labels: ["*"]

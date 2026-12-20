@@ -1,0 +1,102 @@
+{{define "content"}}
+<section class="card">
+  <div class="card-header">
+    <div class="card-title">Server Groups</div>
+    <button type="button" class="btn btn-sm btn-primary" id="btn-create-group">+ Create Group</button>
+  </div>
+  <div class="card-body">
+    <p class="text-muted">Group servers by environment (Production, Staging, Testing) or any label you like.</p>
+    <table class="table" id="groups-table">
+      <thead>
+        <tr><th>ID</th><th>Name</th><th>Color</th><th>Created</th><th></th></tr>
+      </thead>
+      <tbody id="groups-tbody"><tr><td colspan="5" class="text-muted">Loading…</td></tr></tbody>
+    </table>
+  </div>
+</section>
+
+<form id="create-group-form" class="modal-overlay" hidden>
+  <div class="modal">
+    <div class="modal-header">
+      <div class="modal-title">Create Group</div>
+      <button type="button" class="modal-close" data-modal-close>&times;</button>
+    </div>
+    <div class="modal-body">
+      <label><span>Name</span><input type="text" name="name" required placeholder="Production"></label>
+      <label><span>Color (hex)</span><input type="text" name="color" placeholder="#22c55e"></label>
+    </div>
+    <div class="modal-footer">
+      <button type="submit" class="btn btn-primary">Create</button>
+      <button type="button" class="btn btn-secondary" data-modal-close>Cancel</button>
+    </div>
+  </div>
+</form>
+
+<script nonce="{{.Nonce}}">
+(function () {
+  'use strict';
+  var api = window.GoPilot.api;
+  var esc = window.GoPilot.esc;
+  var toast = window.GoPilot.toast;
+  var tbody = document.getElementById('groups-tbody');
+  var form = document.getElementById('create-group-form');
+
+  function fmtTime(s) {
+    if (!s) return '—';
+    try { return new Date(s).toLocaleString(); } catch (e) { return esc(s); }
+  }
+
+  async function loadGroups() {
+    var r = await api('GET', '/api/server-groups');
+    if (!r.ok) { tbody.innerHTML = '<tr><td colspan="5" class="text-muted">Failed to load.</td></tr>'; return; }
+    var groups = r.data || [];
+    if (!groups.length) {
+      tbody.innerHTML = '<tr><td colspan="5" class="text-muted">No groups yet.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = groups.map(function (g) {
+      var colorCell = g.color ? '<span class="color-dot" style="background:' + esc(g.color) + '"></span> ' + esc(g.color) : '—';
+      return '<tr>' +
+        '<td>' + g.id + '</td>' +
+        '<td>' + esc(g.name) + '</td>' +
+        '<td>' + colorCell + '</td>' +
+        '<td>' + fmtTime(g.created_at) + '</td>' +
+        '<td><button type="button" class="btn btn-sm btn-danger" data-delete="' + g.id + '">Delete</button></td>' +
+        '</tr>';
+    }).join('');
+  }
+
+  document.getElementById('btn-create-group').addEventListener('click', function () {
+    form.hidden = false; form.classList.add('open');
+  });
+  form.addEventListener('submit', async function (e) {
+    e.preventDefault();
+    var r = await api('POST', '/api/server-groups', {
+      name: this.name.value,
+      color: this.color.value
+    });
+    if (r.ok) { toast('success', 'Group created'); form.hidden = true; form.classList.remove('open'); this.reset(); loadGroups(); }
+    else { toast('error', r.data?.error?.message || 'create failed'); }
+  });
+  tbody.addEventListener('click', async function (e) {
+    var btn = e.target.closest('[data-delete]');
+    if (!btn) return;
+    if (!confirm('Delete this group? Servers in the group are unassigned but not deleted.')) return;
+    var id = btn.getAttribute('data-delete');
+    var r = await api('DELETE', '/api/server-groups/' + id);
+    if (r.ok) { toast('success', 'Group deleted'); loadGroups(); }
+    else { toast('error', r.data?.error?.message || 'delete failed'); }
+  });
+
+  document.querySelectorAll('[data-modal-close]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var m = b.closest('.modal-overlay');
+      if (m) { m.hidden = true; m.classList.remove('open'); }
+    });
+  });
+
+  loadGroups();
+})();
+</script>
+
+{{end}}

@@ -1,0 +1,186 @@
+{{define "content"}}
+<div class="toolbar">
+  <button type="button" class="btn btn-primary" data-action="open-modal" data-modal="add-modal" aria-label="Open the create site form">+ Create Site</button>
+  <button type="button" class="btn btn-secondary" data-action="test-nginx" aria-label="Test the nginx configuration">Test Config</button>
+  <button type="button" class="btn btn-secondary" data-action="reload-nginx" aria-label="Reload nginx">Reload Nginx</button>
+  <button type="button" class="btn btn-secondary" data-action="export-csv" aria-label="Export the sites table as CSV">Export CSV</button>
+</div>
+
+<div class="card">
+  <div id="sites-list"><div class="skeleton"></div></div>
+</div>
+
+<!-- F24 fix: role=dialog, aria-modal=true, aria-labelledby -->
+<div class="modal-overlay" id="add-modal" role="dialog" aria-modal="true" aria-labelledby="add-modal-title">
+  <div class="modal">
+    <div class="modal-title" id="add-modal-title">Create Site</div>
+    <label for="domain">Domain</label><input id="domain" placeholder="example.com" autocomplete="off">
+    <label for="root">Root</label><input id="root" value="/var/www/" autocomplete="off">
+    <label for="template">Template</label><select id="template">
+      <option value="static">Static</option><option value="php">PHP</option>
+      <option value="node">Node</option><option value="python">Python</option>
+      <option value="go">Go</option><option value="laravel">Laravel</option>
+    </select>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-primary" data-action="create-site">Create</button>
+      <button type="button" class="btn btn-secondary" data-action="close-modal" data-modal="add-modal">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<!-- Site edit (v0.1.1 backend: PUT /api/servers/:id/sites/:siteId with
+     {root, template}; the domain is the config filename and is not
+     editable). role=dialog + aria-modal; GoPilot.openModal traps focus
+     and Escape closes it (global handler restores focus to the opener). -->
+<div class="modal-overlay" id="edit-modal" role="dialog" aria-modal="true" aria-labelledby="edit-modal-title">
+  <div class="modal">
+    <div class="modal-title" id="edit-modal-title">Edit site &mdash; <span id="edit-domain"></span></div>
+    <label for="edit-root">Root (must stay under /var/www/)</label>
+    <input id="edit-root" autocomplete="off">
+    <label for="edit-template">Template</label>
+    <select id="edit-template">
+      <option value="static">Static</option><option value="php">PHP</option>
+      <option value="node">Node</option><option value="python">Python</option>
+      <option value="go">Go</option><option value="laravel">Laravel</option>
+    </select>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-primary" data-action="save-site">Save</button>
+      <button type="button" class="btn btn-secondary" data-action="close-modal" data-modal="edit-modal">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<script nonce="{{.Nonce}}">
+const sid = '{{.ServerID}}';
+
+async function loadSites() {
+  const r = await GoPilot.api('GET', `/api/servers/${sid}/sites`);
+  if (!r.ok) {
+    GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'Failed to load sites');
+  }
+  const sites = (r.ok && r.data) ? r.data : [];
+  GoPilot.renderTable('sites-list', [
+    { label: 'Domain', render: function (s) { return GoPilot.esc(s.domain); } },
+    { label: 'Template', render: function (s) { return GoPilot.esc(s.template); } },
+    { label: 'Root', render: function (s) { return '<span class="mono text-sm">' + GoPilot.esc(s.root) + '</span>'; } },
+    { label: 'SSL', render: function (s) {
+      return s.ssl_enabled
+        ? '<span class="badge badge-success">SSL</span>'
+        : '<span class="badge badge-danger">No SSL</span>';
+    } },
+    { label: 'Status', render: function (s) {
+      return `<span class="badge badge-${s.status === 'active' ? 'success' : 'warning'}">${GoPilot.esc(s.status)}</span>`;
+    } },
+    { label: 'Actions', render: function (s) {
+      // v0.1.1: a real site-update API exists (PUT /api/servers/:id/sites/
+      // :siteId, root + template), so Edit opens a working form.
+      return `<button type="button" class="btn btn-sm btn-secondary" data-action="edit-site" data-id="${encodeURIComponent(String(s.id))}" data-domain="${GoPilot.esc(s.domain)}" data-root="${GoPilot.esc(s.root)}" data-template="${GoPilot.esc(s.template)}" aria-label="Edit site ${GoPilot.esc(s.domain)}">Edit</button> ` +
+        `<a class="btn btn-sm btn-secondary" href="/servers/${encodeURIComponent(sid)}/ssl" aria-label="SSL settings for ${GoPilot.esc(s.domain)}">SSL</a> ` +
+        `<button type="button" class="btn btn-sm btn-danger" data-action="delete-site" data-id="${encodeURIComponent(String(s.id))}" data-domain="${GoPilot.esc(s.domain)}" aria-label="Delete site ${GoPilot.esc(s.domain)}">Delete</button>`;
+    } },
+  ], sites, {
+    caption: 'Sites served by nginx on this server',
+    empty: 'No sites yet — create your first site to serve a domain via nginx.',
+    tableId: 'sites-table',
+  });
+}
+
+async function createSite() {
+  const r = await GoPilot.api('POST', `/api/servers/${sid}/sites`, {
+    domain: document.getElementById('domain').value,
+    root: document.getElementById('root').value,
+    template: document.getElementById('template').value,
+  });
+  if (r.ok) { GoPilot.closeModal('add-modal'); GoPilot.toast('success', 'Site created'); loadSites(); }
+  else { GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'Failed'); }
+}
+
+// --- Site edit (PUT /api/servers/:id/sites/:siteId with {root, template}) ---
+let editSiteId = null;
+
+function openEditSite(btn) {
+  editSiteId = btn.dataset.id;
+  document.getElementById('edit-domain').textContent = btn.dataset.domain || '';
+  document.getElementById('edit-root').value = btn.dataset.root || '/var/www/';
+  var sel = document.getElementById('edit-template');
+  var tpl = btn.dataset.template || 'static';
+  sel.value = tpl;
+  if (sel.value !== tpl) sel.value = 'static'; // unknown template value
+  GoPilot.openModal('edit-modal');
+}
+
+async function saveSite() {
+  if (editSiteId === null || editSiteId === '') {
+    GoPilot.toast('error', 'No site selected.');
+    return;
+  }
+  const root = document.getElementById('edit-root').value.trim();
+  const template = document.getElementById('edit-template').value;
+  if (!root) { GoPilot.toast('error', 'Root is required'); return; }
+  const btn = document.querySelector('[data-action="save-site"]');
+  GoPilot.setLoading(btn, true);
+  const r = await GoPilot.api('PUT', `/api/servers/${sid}/sites/${editSiteId}`, {
+    root: root,
+    template: template,
+  });
+  GoPilot.setLoading(btn, false);
+  if (r.ok) {
+    GoPilot.closeModal('edit-modal');
+    GoPilot.toast('success', 'Site updated');
+    loadSites(); // refreshes the edited row
+  } else {
+    GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'Update failed');
+  }
+}
+
+// F28/F51 fix: styled confirm with type-to-confirm.
+async function deleteSite(btn) {
+  const id = btn.dataset.id;
+  const domain = btn.dataset.domain;
+  const ok = await GoPilot.confirm(
+    `Delete site "${domain}"?`,
+    async function () {
+      const r2 = await GoPilot.api('POST', `/api/servers/${sid}/sites/${id}/delete`, { confirm: domain });
+      if (r2.ok) { GoPilot.toast('success', 'Site deleted'); loadSites(); }
+      else { GoPilot.toast('error', (r2.data && r2.data.error && r2.data.error.message) || 'Delete failed'); }
+    },
+    {
+      title: 'Delete site',
+      danger: true,
+      okLabel: 'Delete',
+      requireTextToMatch: domain,
+      confirmHint: 'This removes the nginx vhost and config. Files on disk are kept.',
+    }
+  );
+}
+
+async function testNginx() {
+  const r = await GoPilot.api('POST', `/api/servers/${sid}/sites/0/test`);
+  if (r.ok) await GoPilot.alert((r.data && r.data.output) || 'Test passed', 'Nginx config test');
+  else GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'Nginx test failed');
+}
+
+async function reloadNginx() {
+  const r = await GoPilot.api('POST', `/api/servers/${sid}/sites/0/reload`);
+  if (r.ok) GoPilot.toast('success', 'Nginx reloaded');
+  else GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'Reload failed');
+}
+
+// F8 fix: delegated actions instead of inline onclick.
+GoPilot.actions['open-modal'] = function (btn) { GoPilot.openModal(btn.dataset.modal); };
+GoPilot.actions['close-modal'] = function (btn) { GoPilot.closeModal(btn.dataset.modal); };
+GoPilot.actions['create-site'] = function () { createSite(); };
+GoPilot.actions['edit-site'] = function (btn) { openEditSite(btn); };
+GoPilot.actions['save-site'] = function () { saveSite(); };
+GoPilot.actions['delete-site'] = function (btn) { deleteSite(btn); };
+GoPilot.actions['test-nginx'] = function () { testNginx(); };
+GoPilot.actions['reload-nginx'] = function () { reloadNginx(); };
+// CSV export: reads the rendered #sites-table DOM (created by
+// GoPilot.renderTable above) and downloads sites-YYYYMMDD.csv.
+GoPilot.actions['export-csv'] = function () {
+  GoPilot.exportTableCSV('sites-table', 'sites');
+};
+
+loadSites();
+</script>
+{{end}}

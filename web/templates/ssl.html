@@ -1,0 +1,67 @@
+{{define "content"}}
+<div class="banner banner-info">Certbot HTTP-01 requires port 80 reachable on the managed server. The Agent runs certbot on the server. Let's Encrypt also requires an ACME account email (expiry notices are sent there).</div>
+<div class="toolbar">
+  <label for="domain" class="sr-only">Domain</label>
+  <input id="domain" placeholder="example.com" autocomplete="off" class="domain-input">
+  <label for="acme-email" class="sr-only">ACME account email (required)</label>
+  <input id="acme-email" type="email" placeholder="you@example.com (ACME account email)" autocomplete="email" class="domain-input" required>
+  <button type="button" class="btn btn-primary" data-action="issue-cert">1-Click Certbot</button>
+</div>
+<div class="card">
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Domain</th><th>Provider</th><th>Expires</th><th>Auto-renew</th><th>Actions</th></tr></thead>
+      <tbody id="ssl-list"><tr><td colspan="5"><div class="skeleton"></div></td><td><div class="skeleton"></div></td><td><div class="skeleton"></div></td><td><div class="skeleton"></div></td></tr></tbody>
+    </table>
+  </div>
+</div>
+<script nonce="{{.Nonce}}">
+const sid = '{{.ServerID}}';
+
+async function load() {
+  const r = await GoPilot.api('GET', `/api/servers/${sid}/ssl`);
+  const tb = document.getElementById('ssl-list');
+  if (!r.data || !r.data.length) {
+    tb.innerHTML = '<tr><td colspan="5"><div class="empty-state"><div class="empty-icon"><svg viewBox="0 0 24 24" width="32" height="32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div><div class="empty-title">No certificates yet</div><div class="empty-body">Issue a Let\'s Encrypt certificate for any domain pointing to this server.</div></div></td></tr>';
+    return;
+  }
+  // F13 fix: escape all dynamic fields.
+  tb.innerHTML = r.data.map(c => {
+    const days = Math.floor((new Date(c.expires_at) - Date.now()) / 86400000);
+    const badge = days < 7 ? 'danger' : days < 30 ? 'warning' : 'success';
+    return `<tr>
+      <td>${GoPilot.esc(c.domain)}</td>
+      <td>${GoPilot.esc(c.provider)}</td>
+      <td>${GoPilot.esc(c.expires_at)} <span class="badge badge-${badge}">${days}d</span></td>
+      <td>${c.auto_renew ? 'Yes' : 'No'}</td>
+      <td><button type="button" class="btn btn-sm btn-secondary" data-action="renew-cert" data-id="${encodeURIComponent(c.id)}">Renew</button></td>
+    </tr>`;
+  }).join('');
+}
+
+async function issueCert() {
+  const v = document.getElementById('domain').value.trim();
+  const email = document.getElementById('acme-email').value.trim();
+  if (!v) { GoPilot.toast('error', 'Enter a domain'); return; }
+  // The issue API requires a valid ACME account email; fail fast client-side.
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    GoPilot.toast('error', 'Enter the ACME account email (required by Let\'s Encrypt)');
+    return;
+  }
+  GoPilot.toast('info', 'Issuing certificate...');
+  const r = await GoPilot.api('POST', `/api/servers/${sid}/ssl/issue`, { domain: v, email: email });
+  if (r.ok) { GoPilot.toast('success', 'Certificate issued!'); load(); } else { GoPilot.toast('error', r.data?.error?.message || 'Issue failed'); }
+}
+
+async function renewCert(id) {
+  const r = await GoPilot.api('POST', `/api/servers/${sid}/ssl/${id}/renew`);
+  if (r.ok) { GoPilot.toast('success', 'Renewal queued'); load(); }
+  else { GoPilot.toast('error', r.data?.error?.message || 'Renew failed'); }
+}
+
+GoPilot.actions['issue-cert'] = function () { issueCert(); };
+GoPilot.actions['renew-cert'] = function (btn) { renewCert(btn.dataset.id); };
+
+load();
+</script>
+{{end}}

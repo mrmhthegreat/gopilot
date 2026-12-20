@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>$pagetitle$ | GoPilot docs</title>
+  <meta name="theme-color" content="#0b7a75">
+  <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap">
+      <a class="brand" href="../"><img src="../assets/favicon.svg" alt="" width="28" height="28">GoPilot</a>
+      <nav class="topnav" aria-label="Main">
+        <a href="index.html"$if(isindex)$ aria-current="page"$endif$>Docs</a>
+        <a href="SECURITY.html">Security</a>
+        <a href="https://github.com/mhmhthegreat/gopilot">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="wrap doc-layout">
+    <nav class="docnav" aria-label="Documentation">
+$nav$
+    </nav>
+    <main class="doc">
+$if(toc)$
+      <nav class="toc" aria-label="On this page"><details><summary>On this page</summary>
+$toc$
+      </details></nav>
+$endif$
+$body$
+$if(source)$
+      <p style="margin-top:3rem;color:var(--muted);font-size:.92rem"><a href="https://github.com/mhmhthegreat/gopilot/blob/main/$source$">Edit this page on GitHub</a></p>
+$endif$
+    </main>
+  </div>
+</body>
+</html>

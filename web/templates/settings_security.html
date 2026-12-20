@@ -1,0 +1,240 @@
+{{define "content"}}
+<script nonce="{{.Nonce}}">
+window.__page = window.__page || {};
+window.__page.totp_enabled = {{if index .Extra "totp_enabled"}}true{{else}}false{{end}};
+</script>
+<section class="card">
+  <div class="card-header">
+    <div class="card-title">Two-Factor Authentication</div>
+  </div>
+  <div id="twofa-status" class="card-body">
+    <p>Loading 2FA status&hellip;</p>
+  </div>
+</section>
+
+<!-- Phase 1 modal: QR + secret + code entry. 2FA is NOT enabled until the
+     user confirms a 6-digit code (phase 2). -->
+<div class="modal-overlay" id="twofa-setup-modal" role="dialog" aria-modal="true" aria-labelledby="twofa-setup-modal-title">
+  <div class="modal">
+    <div class="modal-title" id="twofa-setup-modal-title">Set Up 2FA</div>
+    <p class="drop-note">2FA is <strong>not enabled yet</strong>. Finish by entering the 6-digit code from your authenticator app.</p>
+    <div id="twofa-qr" class="qr-area"></div>
+    <p class="drop-note">If the QR image does not load, the content security policy blocks external images — enter the secret manually instead.</p>
+    <label for="twofa-secret">Secret (enter manually into your authenticator)</label>
+    <div class="flex items-center gap-2">
+      <code id="twofa-secret" class="mono"></code>
+      <button type="button" class="btn btn-sm btn-secondary" data-action="twofa-copy-secret" aria-label="Copy the TOTP secret to the clipboard">Copy secret</button>
+    </div>
+    <label for="twofa-otpauth" class="drop-note">otpauth URL</label>
+    <div class="flex items-center gap-2">
+      <code id="twofa-otpauth" class="mono text-sm"></code>
+      <button type="button" class="btn btn-sm btn-secondary" data-action="twofa-copy-url" aria-label="Copy the otpauth URL to the clipboard">Copy URL</button>
+    </div>
+    <label for="twofa-code">6-digit code from your authenticator</label>
+    <input id="twofa-code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="123456">
+    <div class="modal-actions">
+      <button type="button" class="btn btn-primary" data-action="twofa-confirm">Confirm &amp; enable</button>
+      <button type="button" class="btn btn-secondary" data-action="twofa-close-setup">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<!-- Recovery codes modal: shown ONCE after enabling or regenerating. -->
+<div class="modal-overlay" id="twofa-codes-modal" role="dialog" aria-modal="true" aria-labelledby="twofa-codes-modal-title">
+  <div class="modal">
+    <div class="modal-title" id="twofa-codes-modal-title">Recovery Codes</div>
+    <div class="banner banner-warning">Store these now — shown once. The previous set of codes (if any) is now invalid.</div>
+    <pre id="twofa-codes" class="mono text-sm"></pre>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-secondary" data-action="twofa-copy-codes" aria-label="Copy the recovery codes to the clipboard">Copy codes</button>
+      <button type="button" class="btn btn-primary" data-action="twofa-close-codes">Done</button>
+    </div>
+  </div>
+</div>
+
+<section class="card">
+  <div class="card-header">
+    <div class="card-title">Change Password</div>
+  </div>
+  <div class="card-body">
+    <form id="password-change-form" class="form-stack">
+      <label>
+        <span>Current Password</span>
+        <input type="password" name="current_password" autocomplete="current-password" required minlength="8">
+      </label>
+      <label>
+        <span>New Password</span>
+        <input type="password" name="new_password" autocomplete="new-password" required minlength="8">
+      </label>
+      <button type="submit" class="btn btn-primary">Change Password</button>
+      <p class="text-muted">Changing your password revokes all other sessions. You will stay logged in on this browser.</p>
+    </form>
+  </div>
+</section>
+
+<script nonce="{{.Nonce}}">
+(function () {
+  'use strict';
+  var api = window.GoPilot.api;
+  var toast = window.GoPilot.toast;
+  var statusEl = document.getElementById('twofa-status');
+
+  function is2FAEnabled() {
+    return !!(window.__page && window.__page.totp_enabled) ||
+      (document.body.dataset.totpEnabled === 'true');
+  }
+
+  function renderStatus() {
+    if (is2FAEnabled()) {
+      statusEl.innerHTML =
+        '<p>2FA is <strong>enabled</strong>.</p>' +
+        '<div class="form-stack">' +
+        '<label><span>Password (to disable 2FA)</span><input type="password" id="twofa-disable-pw" autocomplete="current-password"></label>' +
+        '<div class="flex gap-2">' +
+        '<button type="button" class="btn btn-danger" data-action="twofa-disable-confirm">Disable 2FA</button>' +
+        '<button type="button" class="btn btn-secondary" data-action="twofa-regen">Regenerate Recovery Codes</button>' +
+        '</div></div>';
+    } else {
+      statusEl.innerHTML =
+        '<p>2FA is <strong>disabled</strong>.</p>' +
+        '<button type="button" class="btn btn-primary" data-action="twofa-start">Start 2FA setup</button>';
+    }
+  }
+
+  // --- Phase 1: setup returns a PENDING secret (2FA still disabled) ---
+  async function startSetup() {
+    var r = await api('POST', '/api/auth/2fa/setup');
+    if (!r.ok) { toast('error', (r.data && r.data.error && r.data.error.message) || '2FA setup failed'); return; }
+    var secret = r.data.secret || '';
+    var url = r.data.otpauth_url || '';
+    document.getElementById('twofa-secret').textContent = secret;
+    document.getElementById('twofa-otpauth').textContent = url;
+    // External QR service. CSP img-src may block it — the secret above is
+    // always shown as the manual fallback.
+    document.getElementById('twofa-qr').innerHTML =
+      '<img src="https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=' +
+      encodeURIComponent(url) + '" width="180" height="180" alt="TOTP QR code">';
+    document.getElementById('twofa-code').value = '';
+    window.GoPilot.openModal('twofa-setup-modal');
+  }
+
+  // --- Phase 2: confirm the 6-digit code — only now is 2FA enabled ---
+  async function confirmSetup(btn) {
+    var code = document.getElementById('twofa-code').value.trim();
+    if (!/^\d{6}$/.test(code)) { toast('error', 'Enter the 6-digit code from your authenticator'); return; }
+    window.GoPilot.setLoading(btn, true);
+    var r = await api('POST', '/api/auth/2fa/confirm', { code: code });
+    window.GoPilot.setLoading(btn, false);
+    if (r.ok && r.data && r.data.totp_enabled) {
+      window.GoPilot.closeModal('twofa-setup-modal');
+      showCodes((r.data.recovery_codes) || [], '2FA enabled.');
+      window.__page.totp_enabled = true;
+      renderStatus();
+      return;
+    }
+    if (r.status === 429) {
+      // Lockout after 5 failed attempts: surface the real message.
+      toast('error', (r.data && r.data.error && r.data.error.message) || 'Too many failed attempts — try again later.');
+      window.GoPilot.closeModal('twofa-setup-modal');
+      return;
+    }
+    if (r.status === 400) {
+      toast('error', 'Invalid code — check your authenticator and try again.');
+      return;
+    }
+    toast('error', (r.data && r.data.error && r.data.error.message) || 'Confirm failed');
+  }
+
+  function showCodes(codes, headline) {
+    document.getElementById('twofa-codes').textContent = codes.join('\n');
+    if (headline) toast('success', headline + ' Recovery codes shown once — store them now.');
+    window.GoPilot.openModal('twofa-codes-modal');
+  }
+
+  async function disable2FA(btn) {
+    var pwEl = document.getElementById('twofa-disable-pw');
+    var pw = pwEl ? pwEl.value : '';
+    if (!pw) { toast('error', 'Enter your password to disable 2FA'); return; }
+    window.GoPilot.setLoading(btn, true);
+    var r = await api('POST', '/api/auth/2fa/disable', { password: pw });
+    window.GoPilot.setLoading(btn, false);
+    if (r.ok) {
+      toast('success', '2FA disabled');
+      window.__page.totp_enabled = false;
+      renderStatus();
+    } else {
+      toast('error', (r.data && r.data.error && r.data.error.message) || 'Disable failed');
+    }
+  }
+
+  async function regen() {
+    await window.GoPilot.confirm(
+      'Generate a fresh set of recovery codes? The previous set becomes invalid.',
+      async function () {
+        var r = await api('POST', '/api/auth/2fa/recovery-codes');
+        if (r.ok) showCodes((r.data && r.data.recovery_codes) || [], 'Recovery codes regenerated.');
+        else toast('error', (r.data && r.data.error && r.data.error.message) || 'Regenerate failed');
+      },
+      { title: 'Regenerate recovery codes', okLabel: 'Regenerate' }
+    );
+  }
+
+  function copyText(text) {
+    if (!text) { toast('error', 'Nothing to copy'); return; }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(
+        function () { toast('success', 'Copied to clipboard'); },
+        function () { legacyCopy(text); }
+      );
+    } else {
+      legacyCopy(text);
+    }
+  }
+  function legacyCopy(text) {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      if (document.execCommand('copy')) toast('success', 'Copied to clipboard');
+      else toast('error', 'Copy failed — select the text manually');
+    } catch (e) {
+      toast('error', 'Copy failed — select the text manually');
+    }
+    document.body.removeChild(ta);
+  }
+
+  window.GoPilot.actions['twofa-start'] = function () { startSetup(); };
+  window.GoPilot.actions['twofa-confirm'] = function (btn) { confirmSetup(btn); };
+  window.GoPilot.actions['twofa-close-setup'] = function () { window.GoPilot.closeModal('twofa-setup-modal'); };
+  window.GoPilot.actions['twofa-close-codes'] = function () { window.GoPilot.closeModal('twofa-codes-modal'); };
+  window.GoPilot.actions['twofa-copy-secret'] = function () {
+    copyText(document.getElementById('twofa-secret').textContent);
+  };
+  window.GoPilot.actions['twofa-copy-url'] = function () {
+    copyText(document.getElementById('twofa-otpauth').textContent);
+  };
+  window.GoPilot.actions['twofa-copy-codes'] = function () {
+    copyText(document.getElementById('twofa-codes').textContent);
+  };
+  window.GoPilot.actions['twofa-disable-confirm'] = function (btn) { disable2FA(btn); };
+  window.GoPilot.actions['twofa-regen'] = function () { regen(); };
+
+  // Password change form.
+  var pwForm = document.getElementById('password-change-form');
+  if (pwForm) {
+    pwForm.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      var cur = this.current_password.value;
+      var np = this.new_password.value;
+      var r = await api('POST', '/api/auth/password', { current_password: cur, new_password: np });
+      if (r.ok) { toast('success', 'Password changed. Other sessions revoked.'); pwForm.reset(); }
+      else { toast('error', (r.data && r.data.error && r.data.error.message) || 'change failed'); }
+    });
+  }
+
+  renderStatus();
+})();
+</script>
+
+{{end}}

@@ -1,0 +1,271 @@
+{{define "content"}}
+<div class="banner banner-warning">Build scripts (npm install, pip install, cargo build, go build, composer install) run untrusted repo code. They run sandboxed as a per-project unprivileged user, NOT as root.</div>
+<div class="toolbar">
+  <button type="button" class="btn btn-primary" data-action="open-modal" data-modal="add-modal">+ Create Project</button>
+  <button type="button" class="btn btn-secondary" data-action="export-csv" aria-label="Export the projects table as CSV">Export CSV</button>
+</div>
+<div class="card">
+  <div class="table-scroll">
+    <table id="projects-table">
+      <thead><tr><th>Name</th><th>Runtime</th><th>Source</th><th>Release</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody id="projects-list"><tr><td colspan="6"><div class="skeleton"></div></td><td><div class="skeleton"></div></td><td><div class="skeleton"></div></td><td><div class="skeleton"></div></td><td><div class="skeleton"></div></td></tr></tbody>
+    </table>
+  </div>
+</div>
+<div class="modal-overlay" id="add-modal" role="dialog" aria-modal="true" aria-labelledby="add-modal-title">
+  <div class="modal">
+    <div class="modal-title" id="add-modal-title">Create Project</div>
+    <label for="name">Name</label><input id="name" placeholder="myapp" autocomplete="off">
+    <label for="runtime">Runtime</label><select id="runtime"><option value="python">Python</option><option value="node">Node</option><option value="go">Go</option><option value="rust">Rust</option><option value="laravel">Laravel</option></select>
+    <label for="version">Version</label><input id="version" placeholder="3.12" autocomplete="off">
+    <label for="source">Source</label><select id="source"><option value="git">Git URL</option><option value="zip">Zip Upload</option></select>
+    <label for="url">Git URL</label><input id="url" placeholder="https://github.com/user/repo.git" autocomplete="off">
+    <label for="port">Port (for health check)</label><input id="port" type="number" placeholder="8000">
+    <div class="modal-actions">
+      <button type="button" class="btn btn-primary" data-action="create-project">Create</button>
+      <button type="button" class="btn btn-secondary" data-action="close-modal" data-modal="add-modal">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<!-- Environment variables panel (per project). Values are vault-encrypted
+     server-side: the API only ever lists names, so values are NEVER rendered
+     after save — only a placeholder. -->
+<div class="modal-overlay" id="env-modal" role="dialog" aria-modal="true" aria-labelledby="env-modal-title">
+  <div class="modal modal-lg">
+    <div class="modal-title" id="env-modal-title">Environment variables &mdash; <span id="env-project-name"></span></div>
+    <p class="text-muted text-sm">Values are sealed in the vault and never displayed. Each deploy receives the latest values.</p>
+    <div class="table-scroll">
+      <table class="table" id="env-table">
+        <thead><tr><th>Name</th><th>Value</th><th>Updated</th><th></th></tr></thead>
+        <tbody id="env-list"><tr><td colspan="4" class="text-muted">Loading&hellip;</td></tr></tbody>
+      </table>
+    </div>
+    <div class="form-grid">
+      <div>
+        <label for="env-name">Name (e.g. DATABASE_URL)</label>
+        <input id="env-name" placeholder="DATABASE_URL" autocomplete="off" pattern="[A-Z_][A-Z0-9_]*" title="Uppercase letters, digits and underscores; may not start with a digit">
+      </div>
+      <div>
+        <label for="env-value">Value</label>
+        <input id="env-value" autocomplete="off">
+      </div>
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-primary" data-action="set-env">Save variable</button>
+      <button type="button" class="btn btn-secondary" data-action="close-modal" data-modal="env-modal">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- Deploy log viewer: polls the deployment log endpoint every 3s and
+     streams the text into the <pre>. aria-live=polite so screen readers
+     hear updates; polling stops when the log stops growing for 2
+     consecutive polls or after 5 minutes. -->
+<div class="modal-overlay" id="deploy-log-modal" role="dialog" aria-modal="true" aria-labelledby="deploy-log-title">
+  <div class="modal modal-lg">
+    <div class="modal-title" id="deploy-log-title">Deploy log &mdash; <span id="deploy-log-project-name"></span></div>
+    <pre id="deploy-log" class="deploy-log-pre" aria-live="polite">Waiting for deploy output...</pre>
+    <p id="deploy-log-status" class="text-muted text-sm" aria-live="polite">Deploy running...</p>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-secondary" data-action="close-modal" data-modal="deploy-log-modal">Close</button>
+    </div>
+  </div>
+</div>
+<script nonce="{{.Nonce}}">
+const sid = '{{.ServerID}}';
+let envProjectId = null;
+let deployLogTimer = null;
+let deployLogDeadline = 0;
+
+async function load() {
+  const r = await GoPilot.api('GET', `/api/servers/${sid}/projects`);
+  const tb = document.getElementById('projects-list');
+  if (!r.data || !r.data.length) {
+    tb.innerHTML = '<tr><td colspan="6"><div class="empty-state"><div class="empty-icon"><svg viewBox="0 0 24 24" width="32" height="32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg></div><div class="empty-title">No projects yet</div><div class="empty-body">Create a project to deploy from a Git URL or zip upload.</div><button type="button" class="btn btn-primary" data-action="open-modal" data-modal="add-modal">+ Create Project</button></div></td></tr>';
+    return;
+  }
+  // F13 fix: escape all dynamic fields.
+  tb.innerHTML = r.data.map(p => {
+    const badge = p.status === 'running' ? 'success' : p.status === 'deploying' ? 'warning' : 'danger';
+    return `<tr>
+      <td>${GoPilot.esc(p.name)}</td>
+      <td>${GoPilot.esc(p.runtime)} ${GoPilot.esc(p.runtime_version || '')}</td>
+      <td>${GoPilot.esc(p.source_type)}</td>
+      <td class="text-sm">${GoPilot.esc(p.current_release || '-')}</td>
+      <td><span class="badge badge-${badge}">${GoPilot.esc(p.status)}</span></td>
+      <td>
+        <button type="button" class="btn btn-sm btn-success" data-action="deploy-project" data-id="${encodeURIComponent(p.id)}" data-name="${GoPilot.esc(p.name)}">Deploy</button>
+        <button type="button" class="btn btn-sm btn-secondary" data-action="rollback-project" data-id="${encodeURIComponent(p.id)}">Rollback</button>
+        <button type="button" class="btn btn-sm btn-secondary" data-action="open-env" data-id="${encodeURIComponent(p.id)}" data-name="${GoPilot.esc(p.name)}" aria-label="Environment variables for ${GoPilot.esc(p.name)}">Env</button>
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+async function createProject() {
+  const r = await GoPilot.api('POST', `/api/servers/${sid}/projects`, {
+    name: document.getElementById('name').value,
+    deploy_mode: 'direct_go',
+    runtime: document.getElementById('runtime').value,
+    runtime_version: document.getElementById('version').value,
+    source_type: document.getElementById('source').value,
+    source_url: document.getElementById('url').value,
+    port: parseInt(document.getElementById('port').value) || 0,
+  });
+  if (r.ok) { GoPilot.closeModal('add-modal'); GoPilot.toast('success', 'Project created'); load(); }
+  else { GoPilot.toast('error', r.data?.error?.message || 'Failed'); }
+}
+
+async function deployProject(id, name) {
+  stopDeployLogPoll();
+  GoPilot.toast('info', 'Deploy started...');
+  const r = await GoPilot.api('POST', `/api/servers/${sid}/projects/${id}/deploy`);
+  if (!r.ok) {
+    GoPilot.toast('error', r.data?.error?.message || 'Deploy failed');
+    return;
+  }
+  const dep = r.data || {};
+  // The deploy POST now runs in the background and returns
+  // {id, status, release, log: <log URL>} — use the deployment id to
+  // follow the live log.
+  if (!dep.id) {
+    GoPilot.toast('success', 'Deploy accepted.');
+    load();
+    return;
+  }
+  document.getElementById('deploy-log-project-name').textContent = name || ('project #' + id);
+  document.getElementById('deploy-log').textContent = 'Waiting for deploy output...';
+  document.getElementById('deploy-log-status').textContent = 'Deploy running...';
+  GoPilot.openModal('deploy-log-modal');
+  deployLogDeadline = Date.now() + 5 * 60 * 1000; // poll for at most 5 minutes
+  pollDeployLog(id, dep.id, -1, 0);
+}
+
+// Poll GET /api/servers/:id/projects/:projectId/deployments/:deploymentId/log
+// every 3 seconds. Stop when the log stops growing for 2 consecutive polls
+// or after 5 minutes, then refresh the projects table so the status badge is
+// current. Stopping also happens when the user closes the log modal.
+async function pollDeployLog(projectId, deploymentId, lastLen, stagnant) {
+  const modal = document.getElementById('deploy-log-modal');
+  if (!modal || !modal.classList.contains('open')) {
+    stopDeployLogPoll();
+    return;
+  }
+  const r = await GoPilot.api('GET', `/api/servers/${sid}/projects/${projectId}/deployments/${deploymentId}/log`);
+  if (Date.now() >= deployLogDeadline) {
+    document.getElementById('deploy-log-status').textContent = 'Log follow ended (time limit reached).';
+    stopDeployLogPoll();
+    return;
+  }
+  if (r.ok && r.data && typeof r.data.log === 'string') {
+    const txt = r.data.log;
+    const pre = document.getElementById('deploy-log');
+    if (pre.textContent !== txt) pre.textContent = txt;
+    if (txt.length > 0 && lastLen > 0) {
+      stagnant = txt.length > lastLen ? 0 : stagnant + 1;
+    }
+    if (stagnant >= 2) {
+      document.getElementById('deploy-log-status').textContent = 'Deploy log ended.';
+      stopDeployLogPoll();
+      return;
+    }
+    lastLen = txt.length;
+  }
+  deployLogTimer = setTimeout(function () {
+    pollDeployLog(projectId, deploymentId, lastLen, stagnant);
+  }, 3000);
+}
+
+function stopDeployLogPoll() {
+  if (deployLogTimer) { clearTimeout(deployLogTimer); deployLogTimer = null; }
+  load();
+}
+
+// --- Environment variables (vault-sealed; values are write-only) ---
+async function openEnv(id, name) {
+  envProjectId = id;
+  document.getElementById('env-project-name').textContent = name || ('project #' + id);
+  GoPilot.openModal('env-modal');
+  await loadEnv();
+}
+
+async function loadEnv() {
+  const tb = document.getElementById('env-list');
+  if (!envProjectId) return;
+  tb.innerHTML = '<tr><td colspan="4" class="text-muted">Loading&hellip;</td></tr>';
+  const r = await GoPilot.api('GET', `/api/servers/${sid}/projects/${envProjectId}/env`);
+  if (!r.ok || !r.data) {
+    tb.innerHTML = '<tr><td colspan="4" class="text-muted">Failed to load environment variables.</td></tr>';
+    return;
+  }
+  const vars = r.data.vars || [];
+  if (!vars.length) {
+    tb.innerHTML = '<tr><td colspan="4" class="text-muted">No environment variables set.</td></tr>';
+    return;
+  }
+  tb.innerHTML = vars.map(v => `<tr>
+    <td class="mono">${GoPilot.esc(v.name)}</td>
+    <td><span class="env-value-hidden" aria-hidden="true">&bull;&bull;&bull;&bull;&bull;&bull;</span><span class="sr-only">value hidden</span></td>
+    <td class="text-sm">${GoPilot.esc(GoPilot.timeAgo(v.updated_at || v.created_at))}</td>
+    <td><button type="button" class="btn btn-sm btn-danger" data-action="delete-env" data-name="${GoPilot.esc(v.name)}" aria-label="Delete variable ${GoPilot.esc(v.name)}">Delete</button></td>
+  </tr>`).join('');
+}
+
+async function setEnv() {
+  const name = document.getElementById('env-name').value.trim();
+  const value = document.getElementById('env-value').value;
+  if (!name || !value) {
+    GoPilot.toast('error', 'Name and value are required');
+    return;
+  }
+  const btn = document.querySelector('[data-action="set-env"]');
+  GoPilot.setLoading(btn, true);
+  const r = await GoPilot.api('PUT', `/api/servers/${sid}/projects/${envProjectId}/env`, {
+    name: name,
+    value: value,
+  });
+  GoPilot.setLoading(btn, false);
+  if (r.ok) {
+    document.getElementById('env-value').value = ''; // never keep the value around
+    GoPilot.toast('success', 'Variable saved');
+    loadEnv();
+  } else {
+    GoPilot.toast('error', r.data?.error?.message || 'Failed');
+  }
+}
+
+async function deleteEnv(name) {
+  await GoPilot.confirm(`Delete variable "${name}"?`, async function () {
+    const r = await GoPilot.api('DELETE', `/api/servers/${sid}/projects/${envProjectId}/env/${encodeURIComponent(name)}`);
+    if (r.ok) { GoPilot.toast('success', 'Variable deleted'); loadEnv(); }
+    else GoPilot.toast('error', r.data?.error?.message || 'Delete failed');
+  }, { title: 'Delete environment variable', danger: true, okLabel: 'Delete' });
+}
+
+// F51 fix: styled confirm for rollback.
+async function rollbackProject(id) {
+  await GoPilot.confirm('Rollback to the previous release?', async function () {
+    const r = await GoPilot.api('POST', `/api/servers/${sid}/projects/${id}/rollback`);
+    if (r.ok) { GoPilot.toast('success', 'Rollback complete.'); load(); }
+    else { GoPilot.toast('error', r.data?.error?.message || 'Rollback failed'); }
+  }, { title: 'Rollback project', okLabel: 'Rollback', danger: true });
+}
+
+GoPilot.actions['open-modal'] = function (btn) { GoPilot.openModal(btn.dataset.modal); };
+GoPilot.actions['close-modal'] = function (btn) { GoPilot.closeModal(btn.dataset.modal); };
+GoPilot.actions['create-project'] = function () { createProject(); };
+GoPilot.actions['deploy-project'] = function (btn) { deployProject(btn.dataset.id, btn.dataset.name); };
+GoPilot.actions['rollback-project'] = function (btn) { rollbackProject(btn.dataset.id); };
+GoPilot.actions['open-env'] = function (btn) { openEnv(btn.dataset.id, btn.dataset.name); };
+GoPilot.actions['set-env'] = function () { setEnv(); };
+GoPilot.actions['delete-env'] = function (btn) { deleteEnv(btn.dataset.name); };
+// CSV export: reads the rendered #projects-table DOM and downloads
+// projects-YYYYMMDD.csv (RFC 4180 escaping in GoPilot.exportTableCSV).
+GoPilot.actions['export-csv'] = function () {
+  GoPilot.exportTableCSV('projects-table', 'projects');
+};
+
+load();
+</script>
+{{end}}

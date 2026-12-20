@@ -1,0 +1,297 @@
+{{define "content"}}
+<div class="toolbar">
+  <div class="flex items-center gap-2">
+    <label for="current-path" class="text-muted text-sm path-label">Path:</label>
+    <input id="current-path" value="/var/www" readonly class="mono text-sm path-input" aria-label="Current directory path">
+    <button type="button" class="btn btn-sm btn-secondary" data-action="files-up" aria-label="Go up to the parent directory">&uparrow; Up</button>
+  </div>
+  <div class="flex gap-2">
+    <button type="button" class="btn btn-secondary" data-action="files-mkdir" aria-label="Create a new folder in the current directory">New Folder</button>
+    <button type="button" class="btn btn-secondary" data-action="files-rename" aria-label="Rename or move the selected entry">Rename</button>
+    <button type="button" class="btn btn-secondary" data-action="files-upload" aria-label="Upload a file into the current directory">Upload</button>
+    <button type="button" class="btn btn-secondary" data-action="files-download" aria-label="Download the selected file">Download</button>
+    <button type="button" class="btn btn-primary" data-action="open-modal" data-modal="edit-modal" aria-label="Open the file editor">Edit File</button>
+    <button type="button" class="btn btn-secondary" data-action="files-git-pull" aria-label="Run git pull in the current directory">Git Pull</button>
+  </div>
+</div>
+<p class="drop-note">Uploads are capped at 8&nbsp;MiB per file by the agent. Click a file's <em>Select</em> button first to use Rename (prefilled) and Download.</p>
+
+<div class="card">
+  <div class="file-manager">
+    <div class="file-tree" id="file-tree" aria-label="Directory listing">
+      <div class="text-muted text-sm">Loading...</div>
+    </div>
+    <div class="file-list">
+      <div class="table-scroll">
+        <table>
+          <caption class="sr-caption">Files and folders in the current directory</caption>
+          <thead><tr><th>Name</th><th>Size</th><th>Modified</th><th>Actions</th></tr></thead>
+          <tbody id="files-list">
+            <tr><td colspan="4"><div class="skeleton"></div></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Hidden file input driven by the Upload button (no inline handlers). -->
+<input type="file" id="upload-input" hidden tabindex="-1" aria-hidden="true">
+
+<div class="modal-overlay" id="edit-modal" role="dialog" aria-modal="true" aria-labelledby="edit-modal-title">
+  <div class="modal modal-lg">
+    <div class="modal-title" id="edit-modal-title">Edit File</div>
+    <label for="edit-path">Path</label>
+    <input id="edit-path" placeholder="/var/www/index.html" autocomplete="off">
+    <label for="edit-content">Content</label>
+    <textarea id="edit-content" rows="14" autocomplete="off"></textarea>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-primary" data-action="files-save">Save</button>
+      <button type="button" class="btn btn-secondary" data-action="files-load">Load</button>
+      <button type="button" class="btn btn-secondary" data-action="close-modal" data-modal="edit-modal">Close</button>
+    </div>
+  </div>
+</div>
+
+<script nonce="{{.Nonce}}">
+const sid = '{{.ServerID}}';
+// Start inside /var/www — one of the agent's allowed bases. Listing a
+// path outside the allowed bases returns an honest error.
+let currentPath = '/var/www';
+let selectedFile = null; // absolute path of the currently selected file
+const UPLOAD_MAX = 8 * 1024 * 1024; // 8 MiB — the agent enforces the same cap
+
+function joinPath(dir, name) {
+  const base = dir === '/' ? '' : dir.replace(/\/+$/, '');
+  return base + '/' + name;
+}
+
+// Reflect the selection state on the per-row Select buttons.
+function markSelection() {
+  document.querySelectorAll('[data-action="files-select"]').forEach(function (b) {
+    const on = b.dataset.path === selectedFile;
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.textContent = on ? '\u2713 Selected' : 'Select';
+  });
+}
+
+async function loadFiles(path) {
+  if (path !== undefined) currentPath = path;
+  document.getElementById('current-path').value = currentPath;
+  const r = await GoPilot.api('GET', `/api/servers/${sid}/files?path=${encodeURIComponent(currentPath)}`);
+  const tb = document.getElementById('files-list');
+  const tree = document.getElementById('file-tree');
+  if (!r.ok || !r.data) {
+    GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'Could not list this directory');
+    tb.innerHTML = '<tr><td colspan="4"><div class="empty-state"><div class="empty-icon">&#128193;</div><div class="empty-title">No files</div><div class="empty-body">Could not list this directory.</div></div></td></tr>';
+    tree.innerHTML = '<div class="text-muted text-sm">Empty</div>';
+    return;
+  }
+  // The API returns the listing as a JSON value that may arrive as a raw
+  // JSON string — normalize before use.
+  let listing = r.data.listing;
+  if (typeof listing === 'string') {
+    try { listing = JSON.parse(listing); } catch (e) { listing = null; }
+  }
+  const items = (Array.isArray(listing) && listing) ||
+    (listing && (listing.entries || listing.files || listing.items)) || [];
+  if (!items.length) {
+    tb.innerHTML = '<tr><td colspan="4"><div class="empty-state"><div class="empty-icon">&#128193;</div><div class="empty-title">Empty directory</div><div class="empty-body">Upload a file or create one via the Edit File button.</div></div></td></tr>';
+    tree.innerHTML = '<div class="text-muted text-sm">No subdirectories</div>';
+    return;
+  }
+  // Drop the selection if the file no longer exists at this path.
+  const known = items.map(function (it) { return it.path || joinPath(currentPath, it.name); });
+  if (selectedFile && known.indexOf(selectedFile) < 0) selectedFile = null;
+  // F13 fix: escape everything interpolated into innerHTML.
+  tb.innerHTML = items.map(it => {
+    const name = GoPilot.esc(it.name);
+    const isDir = it.is_dir || it.dir;
+    const size = isDir ? '-' : GoPilot.formatBytes(it.size || 0);
+    const mod = GoPilot.esc(it.modified || it.mod_time || '-');
+    const safePath = GoPilot.esc(it.path || joinPath(currentPath, it.name));
+    return `<tr>
+      <td>${isDir ? '&#128193; ' : '&#128196; '}${isDir
+        ? `<a href="#" data-action="files-open" data-path="${safePath}">${name}</a>`
+        : `<a href="#" data-action="files-edit" data-path="${safePath}">${name}</a>`}</td>
+      <td class="text-sm">${size}</td>
+      <td class="text-sm">${mod}</td>
+      <td>
+        ${!isDir ? `<button type="button" class="btn btn-sm btn-secondary" data-action="files-select" data-path="${safePath}" aria-pressed="false" aria-label="Select file ${name}">Select</button>` : ''}
+        ${!isDir ? `<button type="button" class="btn btn-sm btn-secondary" data-action="files-edit" data-path="${safePath}" aria-label="Edit file ${name}">Edit</button>` : ''}
+        <button type="button" class="btn btn-sm btn-danger" data-action="files-delete" data-path="${safePath}" aria-label="Delete ${name}">Delete</button>
+      </td>
+    </tr>`;
+  }).join('');
+  markSelection();
+  // Tree: simple parent + siblings at current level.
+  tree.innerHTML = items.filter(it => it.is_dir || it.dir).map(it => {
+    const safePath = GoPilot.esc(it.path || joinPath(currentPath, it.name));
+    return `<div class="file-tree-item is-dir" data-action="files-open" data-path="${safePath}">${GoPilot.esc(it.name)}</div>`;
+  }).join('') || '<div class="text-muted text-sm">No subdirectories</div>';
+}
+
+async function editFile(path) {
+  if (path) document.getElementById('edit-path').value = path;
+  const p = document.getElementById('edit-path').value;
+  if (p) {
+    const r = await GoPilot.api('GET', `/api/servers/${sid}/files/read?path=${encodeURIComponent(p)}`);
+    if (r.ok) document.getElementById('edit-content').value = (r.data && r.data.content) || '';
+    else GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'Read failed');
+  }
+  GoPilot.openModal('edit-modal');
+}
+
+async function saveFile() {
+  const p = document.getElementById('edit-path').value;
+  if (!p) { GoPilot.toast('error', 'Path required'); return; }
+  const r = await GoPilot.api('PUT', `/api/servers/${sid}/files`, {
+    path: p, content: document.getElementById('edit-content').value,
+  });
+  if (r.ok) { GoPilot.toast('success', 'Saved'); loadFiles(); }
+  else GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'Save failed');
+}
+
+async function deleteFile(path) {
+  await GoPilot.confirm(`Delete "${path}"?`, async function () {
+    const r = await GoPilot.api('DELETE', `/api/servers/${sid}/files?path=${encodeURIComponent(path)}`);
+    if (r.ok) {
+      if (selectedFile === path) selectedFile = null;
+      GoPilot.toast('success', 'Deleted');
+      loadFiles();
+    }
+    else GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'Delete failed');
+  }, { title: 'Delete file', danger: true, okLabel: 'Delete' });
+}
+
+async function gitPull() {
+  const p = currentPath;
+  const r = await GoPilot.api('POST', `/api/servers/${sid}/files/git-pull`, { path: p });
+  if (r.ok) { GoPilot.toast('success', 'git pull complete'); loadFiles(); }
+  else GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'git pull failed');
+}
+
+function up() {
+  if (currentPath === '/' || currentPath === '') return;
+  const parts = currentPath.replace(/\/$/, '').split('/');
+  parts.pop();
+  loadFiles(parts.join('/') || '/');
+}
+
+// --- New Folder ---
+async function mkdir() {
+  const def = currentPath === '/' ? '/' : currentPath.replace(/\/+$/, '') + '/';
+  const p = await GoPilot.prompt('Absolute path of the new folder (must be inside an allowed base such as /var/www):', def, { title: 'New folder' });
+  if (!p) return;
+  const r = await GoPilot.api('POST', `/api/servers/${sid}/files/mkdir`, { path: p });
+  if (r.ok) { GoPilot.toast('success', 'Folder created'); loadFiles(); }
+  else GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'Folder creation failed');
+}
+
+// --- Rename / move ---
+async function rename() {
+  const from = await GoPilot.prompt('Rename — absolute path of the file or folder (prefilled with the selected entry):', selectedFile || currentPath, { title: 'Rename / move' });
+  if (!from) return;
+  const to = await GoPilot.prompt('New absolute path:', from, { title: 'Rename / move' });
+  if (!to) return;
+  if (to === from) { GoPilot.toast('info', 'Path unchanged'); return; }
+  const r = await GoPilot.api('POST', `/api/servers/${sid}/files/rename`, { from: from, to: to });
+  if (r.ok) {
+    GoPilot.toast('success', 'Renamed');
+    if (selectedFile === from) selectedFile = to;
+    loadFiles();
+  } else GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'Rename failed');
+}
+
+// --- Upload (base64 via FileReader, 8 MiB cap) ---
+function pickUpload() {
+  const input = document.getElementById('upload-input');
+  input.value = '';
+  input.click();
+}
+
+document.getElementById('upload-input').addEventListener('change', function () {
+  const f = this.files && this.files[0];
+  this.value = '';
+  if (!f) return;
+  if (f.size > UPLOAD_MAX) {
+    GoPilot.toast('error', `File is ${GoPilot.formatBytes(f.size)} — the upload cap is 8 MiB`);
+    return;
+  }
+  const dest = joinPath(currentPath, f.name);
+  const fr = new FileReader();
+  fr.onload = async function () {
+    const b64 = String(fr.result).split(',')[1] || '';
+    GoPilot.toast('info', `Uploading ${f.name}...`);
+    const r = await GoPilot.api('POST', `/api/servers/${sid}/files/upload`, { path: dest, content_b64: b64 });
+    if (r.ok) { GoPilot.toast('success', `Uploaded ${f.name} (${GoPilot.formatBytes(f.size)})`); loadFiles(); }
+    else GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'Upload failed');
+  };
+  fr.onerror = function () { GoPilot.toast('error', 'Could not read the file locally'); };
+  fr.readAsDataURL(f);
+});
+
+// --- Download (plain fetch -> Blob -> temporary <a download>) ---
+async function downloadFile(path, retried) {
+  if (!path) { GoPilot.toast('warn', 'Select a file first (click its Select button).'); return; }
+  const url = `/api/servers/${sid}/files/download?path=${encodeURIComponent(path)}`;
+  let resp;
+  try {
+    resp = await fetch(url, { credentials: 'same-origin' });
+  } catch (e) {
+    GoPilot.toast('error', 'Network error while downloading');
+    return;
+  }
+  if (resp.status === 401 && !retried) {
+    // Trigger the shared session-refresh flow once, then retry.
+    const ref = await fetch('/api/auth/refresh', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+    });
+    if (ref.ok) return downloadFile(path, true);
+    GoPilot.redirectToLogin('session');
+    return;
+  }
+  if (!resp.ok) {
+    let msg = `Download failed (HTTP ${resp.status})`;
+    try {
+      const j = await resp.json();
+      if (j && j.error && j.error.message) msg = j.error.message;
+    } catch (e) { /* body was not JSON */ }
+    GoPilot.toast('error', msg);
+    return;
+  }
+  const blob = await resp.blob();
+  const objURL = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = objURL;
+  a.download = path.split('/').pop() || 'download';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(function () { URL.revokeObjectURL(objURL); }, 10000);
+  GoPilot.toast('success', 'Download started');
+}
+
+GoPilot.actions['open-modal'] = function (btn) { GoPilot.openModal(btn.dataset.modal); };
+GoPilot.actions['close-modal'] = function (btn) { GoPilot.closeModal(btn.dataset.modal); };
+GoPilot.actions['files-open'] = function (btn) { loadFiles(btn.dataset.path); };
+GoPilot.actions['files-up'] = function () { up(); };
+GoPilot.actions['files-edit'] = function (btn) { editFile(btn.dataset.path); };
+GoPilot.actions['files-save'] = function () { saveFile(); };
+GoPilot.actions['files-load'] = function () {
+  const p = document.getElementById('edit-path').value;
+  if (p) editFile(p);
+};
+GoPilot.actions['files-delete'] = function (btn) { deleteFile(btn.dataset.path); };
+GoPilot.actions['files-git-pull'] = function () { gitPull(); };
+GoPilot.actions['files-select'] = function (btn) { selectedFile = btn.dataset.path; markSelection(); };
+GoPilot.actions['files-mkdir'] = function () { mkdir(); };
+GoPilot.actions['files-rename'] = function () { rename(); };
+GoPilot.actions['files-upload'] = function () { pickUpload(); };
+GoPilot.actions['files-download'] = function () { downloadFile(selectedFile, false); };
+
+loadFiles('/var/www');
+</script>
+{{end}}

@@ -1,0 +1,117 @@
+{{define "content"}}
+<div class="card">
+  <div class="card-title">Connect an existing server</div>
+  <p class="text-muted text-sm mb-4">The Master connects via SSH, verifies the host key, installs the Agent, and creates an enrollment token. The bootstrap SSH key is deleted from the vault after the Agent is online.</p>
+  <form id="addForm">
+    <div class="form-grid">
+      <div><label for="name">Name</label><input id="name" placeholder="web-01" autocomplete="off"></div>
+      <div><label for="ip">IP address</label><input id="ip" placeholder="203.0.113.10" autocomplete="off"></div>
+      <div><label for="port">SSH port</label><input id="port" type="number" value="22"></div>
+      <div><label for="user">SSH user</label><input id="user" value="root" autocomplete="off"></div>
+    </div>
+    <label for="key">SSH private key (PEM)</label>
+    <input id="key" type="password" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" title="Optional: paste an SSH private key (kept vault-encrypted)">
+    <label for="retain"><input type="checkbox" id="retain"> Retain SSH key in vault (not recommended)</label>
+    <button type="submit" id="add-submit" class="btn btn-primary mt-4">Connect &amp; Install Agent</button>
+  </form>
+  <div id="result" class="mt-2"></div>
+</div>
+
+<div class="card">
+  <div class="card-title">Create new server from provider <span class="badge badge-warning">Not implemented</span></div>
+  <p class="text-muted text-sm mb-4">Roadmap: create a server directly on a cloud provider (Hetzner, DigitalOcean, Vultr). Provider provisioning is not implemented yet — use "Connect an existing server" above (SSH bootstrap) to manage a machine today.</p>
+  <div class="banner banner-warning">Provider provisioning is not implemented yet. This form is a roadmap placeholder and does not create anything.</div>
+  <form id="createForm">
+    <fieldset disabled title="Not implemented yet">
+    <div class="form-grid">
+      <div><label for="provider">Provider</label><select id="provider"><option value="hetzner">Hetzner</option><option value="digitalocean">DigitalOcean</option><option value="vultr">Vultr</option></select></div>
+      <div><label for="region">Region</label><input id="region" placeholder="fra1" autocomplete="off"></div>
+      <div><label for="size">Size</label><input id="size" placeholder="cx22" autocomplete="off"></div>
+      <div><label for="os">OS</label><select id="os"><option value="ubuntu-22.04">Ubuntu 22.04</option><option value="ubuntu-24.04">Ubuntu 24.04</option></select></div>
+    </div>
+    <label for="pname">Name</label><input id="pname" placeholder="web-02" autocomplete="off">
+    </fieldset>
+    <button type="submit" id="create-submit" class="btn btn-secondary mt-4" title="Not implemented yet">Create Server</button>
+  </form>
+  <div id="result2" class="mt-2"></div>
+</div>
+
+<script nonce="{{.Nonce}}">
+// F20-F22 fix: replaced Alpine.$data with GoPilot.setLoading().
+// TOFU (R12): on the first connection to a host the master does not yet know
+// its SSH host key and returns 409 host_key_unverified with the presented
+// fingerprint. We show it in a modal; the operator compares it out-of-band,
+// ticks "I confirm", and the Retry button resubmits with
+// confirm_fingerprint=true (which pins the key and installs the agent).
+async function submitAdd(confirmFingerprint) {
+  const f = document.getElementById('addForm');
+  const btn = document.getElementById('add-submit');
+  GoPilot.setLoading(btn, true);
+  const r = await GoPilot.api('POST', '/api/servers/existing', {
+    name: f.name.value, ip: f.ip.value, ssh_port: parseInt(f.port.value),
+    ssh_user: f.user.value, ssh_key: f.key.value, retain_ssh_key: f.retain.checked,
+    confirm_fingerprint: !!confirmFingerprint,
+  });
+  GoPilot.setLoading(btn, false);
+  if (r.status === 202) {
+    GoPilot.toast('success', 'Server added. Agent installing...');
+    if (Array.isArray(r.data?.install_log) && r.data.install_log.length) {
+      // Show the completed install steps so the operator sees progress.
+      r.data.install_log.forEach((step) => GoPilot.toast('success', step, 1500));
+    }
+    setTimeout(() => location.href = '/servers', 1500);
+  } else if (r.status === 409 && r.data?.error?.code === 'host_key_unverified') {
+    showFingerprintModal(r.data.error.fingerprint || '', () => submitAdd(true));
+  } else {
+    GoPilot.toast('error', r.data?.error?.message || 'Failed');
+  }
+}
+// Modal asking the operator to verify the NEW host key fingerprint.
+// F8: no inline onclick — buttons use data-action and addEventListener.
+// F13: GoPilot.esc before any API value is injected into innerHTML.
+function showFingerprintModal(fingerprint, onRetry) {
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay open';
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.innerHTML =
+    '<div class="modal">' +
+    '<div class="modal-title" id="fp-modal-title">Verify host key</div>' +
+    '<div class="modal-body">' +
+    '<p>This is the first connection to this server, so its SSH host key is not trusted yet. Compare the fingerprint below through an out-of-band channel (provider console, <code>ssh-keygen -l</code>, ...) before continuing:</p>' +
+    '<code id="fp-value">' + GoPilot.esc(fingerprint) + '</code>' +
+    '<label class="mt-2"><input type="checkbox" id="fp-confirm"> I confirm this fingerprint is correct</label>' +
+    '</div>' +
+    '<div class="modal-actions">' +
+    '<button type="button" class="btn btn-secondary" data-action="fp-cancel">Cancel</button>' +
+    '<button type="button" class="btn btn-primary" data-action="fp-retry" disabled>Retry with confirmation</button>' +
+    '</div>' +
+    '</div>';
+  overlay.setAttribute('aria-labelledby', 'fp-modal-title');
+  document.body.appendChild(overlay);
+  const cb = overlay.querySelector('#fp-confirm');
+  const retryBtn = overlay.querySelector('[data-action="fp-retry"]');
+  cb.addEventListener('change', () => { retryBtn.disabled = !cb.checked; });
+  overlay.querySelector('[data-action="fp-cancel"]').addEventListener('click', () => {
+    overlay.remove();
+  });
+  retryBtn.addEventListener('click', () => {
+    overlay.remove();
+    onRetry();
+  });
+  setTimeout(() => cb.focus(), 50);
+}
+document.getElementById('addForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  submitAdd(false);
+});
+// Provider provisioning is NOT implemented (the form is a roadmap
+// placeholder). The inputs are disabled via a <fieldset> so it cannot be
+// mistaken for a working feature; submitting shows an honest toast instead
+// of calling an API endpoint that would answer 501 provider_not_implemented.
+document.getElementById('createForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  GoPilot.toast('error', 'Provider provisioning is not implemented yet — use "Connect an existing server" instead.');
+});
+</script>
+{{end}}

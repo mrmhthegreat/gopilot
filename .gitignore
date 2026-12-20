@@ -1,0 +1,20 @@
+# Build output
+/_site/
+/dist/
+/gopilot-master
+/gopilot-agent
+/gopilot
+coverage.out
+
+# Local configuration and secrets
+.env
+gopilot-vault.key
+
+# Local data
+*.db
+/data/
+
+# Tooling
+tests/e2e/node_modules/
+tests/e2e/test-results/
+.DS_Store

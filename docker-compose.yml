@@ -1,0 +1,28 @@
+# GoPilot Master.
+#
+#   1. Create the vault key once and keep it safe:
+#        echo "GOPILOT_VAULT_KEY=$(openssl rand -base64 32)" > .env && chmod 600 .env
+#   2. docker compose up -d
+#   3. docker compose logs master    # prints the one-time setup token
+#
+# Port 8444 is the Agent listener. Publish it directly: Agents authenticate
+# with client certificates, so it must not sit behind a TLS-terminating proxy.
+# Put a reverse proxy in front of 8443 only if you want to serve the web UI
+# under your own domain.
+
+services:
+  master:
+    image: ghcr.io/mhmhthegreat/gopilot:latest
+    # To build from source instead of pulling the image:
+    # build: .
+    restart: unless-stopped
+    ports:
+      - "8443:8443"   # web UI and API
+      - "8444:8444"   # Agent mTLS listener
+    volumes:
+      - master-data:/var/lib/gopilot
+    environment:
+      GOPILOT_VAULT_KEY: ${GOPILOT_VAULT_KEY:?set GOPILOT_VAULT_KEY in .env}
+
+volumes:
+  master-data:

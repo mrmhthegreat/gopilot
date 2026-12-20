@@ -1,0 +1,237 @@
+{{define "content"}}
+<div class="banner banner-info">Database server credentials are stored in the vault and shown once on install — save them. Instance create/drop only works for PostgreSQL today (MySQL/MongoDB/Redis return an explicit error).</div>
+<div class="toolbar">
+  <button type="button" class="btn btn-primary" data-action="open-modal" data-modal="install-modal" aria-label="Open the install database form">Install Database</button>
+  <button type="button" class="btn btn-secondary" data-action="reload-dbs" aria-label="Refresh the database list">Refresh</button>
+</div>
+
+<div class="card">
+  <div class="table-scroll">
+    <table>
+      <caption class="sr-caption">Database servers installed on this server</caption>
+      <thead><tr><th>Type</th><th>Version</th><th>Bind</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody id="db-list">
+        <tr><td colspan="5"><div class="skeleton"></div></td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="modal-overlay" id="install-modal" role="dialog" aria-modal="true" aria-labelledby="install-modal-title">
+  <div class="modal">
+    <div class="modal-title" id="install-modal-title">Install Database</div>
+    <label for="db-type">Type</label>
+    <select id="db-type"><option value="postgres">PostgreSQL</option><option value="mysql">MySQL</option><option value="redis">Redis</option><option value="mongodb">MongoDB</option></select>
+    <div class="drop-note">Installing really installs the packages — but instance create/drop only works for PostgreSQL today (MySQL/MongoDB/Redis return an explicit error).</div>
+    <label for="db-version">Version</label>
+    <input id="db-version" placeholder="16" autocomplete="off">
+    <label for="db-bind">Bind</label>
+    <input id="db-bind" value="localhost" autocomplete="off">
+    <div class="modal-actions">
+      <button type="button" class="btn btn-primary" data-action="install-db">Install</button>
+      <button type="button" class="btn btn-secondary" data-action="close-modal" data-modal="install-modal">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="instance-modal" role="dialog" aria-modal="true" aria-labelledby="instance-modal-title">
+  <div class="modal">
+    <div class="modal-title" id="instance-modal-title">Create Database</div>
+    <p class="drop-note" id="instance-modal-note"></p>
+    <label for="instance-db">DB server</label>
+    <input id="instance-db" readonly aria-readonly="true">
+    <label for="instance-name">Database name</label>
+    <input id="instance-name" placeholder="myapp_prod" autocomplete="off">
+    <div id="instance-error" class="drop-note" hidden></div>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-primary" data-action="create-instance">Create</button>
+      <button type="button" class="btn btn-secondary" data-action="close-modal" data-modal="instance-modal">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="creds-modal" role="dialog" aria-modal="true" aria-labelledby="creds-modal-title">
+  <div class="modal">
+    <div class="modal-title" id="creds-modal-title">Database Credentials</div>
+    <div class="banner banner-warning">Shown once — store it now. This password is not persisted and cannot be shown again.</div>
+    <pre id="creds-content" class="mono text-sm creds-pre"></pre>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-secondary" data-action="close-modal" data-modal="creds-modal">Close</button>
+    </div>
+  </div>
+</div>
+
+<script nonce="{{.Nonce}}">
+const sid = '{{.ServerID}}';
+// State for the instance-create modal: which DB server it targets.
+let instanceDb = null; // {id, type}
+
+async function load() {
+  const r = await GoPilot.api('GET', `/api/servers/${sid}/databases`);
+  const tb = document.getElementById('db-list');
+  if (!r.ok || !r.data || !r.data.length) {
+    if (!r.ok && r.data && r.data.error) GoPilot.toast('error', r.data.error.message || 'Failed to load databases');
+    tb.innerHTML = '<tr><td colspan="5"><div class="empty-state"><div class="empty-icon">&#128451;</div><div class="empty-title">No databases installed</div><div class="empty-body">Install PostgreSQL, MySQL, Redis, or MongoDB on this server.</div><button type="button" class="btn btn-primary" data-action="open-modal" data-modal="install-modal">Install Database</button></div></td></tr>';
+    return;
+  }
+  // F13 fix: escape all dynamic fields.
+  tb.innerHTML = r.data.map(d => `<tr>
+    <td>${GoPilot.esc(d.type)}</td>
+    <td>${GoPilot.esc(d.version || '-')}</td>
+    <td class="mono text-sm">${GoPilot.esc(d.bind || '-')}</td>
+    <td><span class="badge badge-success">${GoPilot.esc(d.status || 'installed')}</span></td>
+    <td>
+      <button type="button" class="btn btn-sm btn-secondary" data-action="db-instances-toggle" data-id="${encodeURIComponent(String(d.id))}" data-type="${GoPilot.esc(d.type)}" aria-expanded="false" aria-controls="db-instances-row-${encodeURIComponent(String(d.id))}" aria-label="Show databases managed by ${GoPilot.esc(d.type)} server ${GoPilot.esc(String(d.id))}">Databases</button>
+      <button type="button" class="btn btn-sm btn-secondary" data-action="open-instance-modal" data-id="${encodeURIComponent(String(d.id))}" data-type="${GoPilot.esc(d.type)}" aria-label="Create a database on ${GoPilot.esc(d.type)} server ${GoPilot.esc(String(d.id))}">Create Database</button>
+      <button type="button" class="btn btn-sm btn-secondary" data-action="show-creds" data-id="${encodeURIComponent(String(d.id))}" aria-label="Credentials help for database server ${GoPilot.esc(String(d.id))}">Credentials</button>
+      <button type="button" class="btn btn-sm btn-danger" data-action="forget-db" data-id="${encodeURIComponent(String(d.id))}" data-type="${GoPilot.esc(d.type)}" title="Removes only the GoPilot record; nothing is uninstalled on the server" aria-label="Forget the record of ${GoPilot.esc(d.type)} server ${GoPilot.esc(String(d.id))}">Forget record</button>
+      ${GoPilot.badgeNI('Server uninstall not implemented')}
+    </td>
+  </tr>
+  <tr id="db-instances-row-${encodeURIComponent(String(d.id))}" class="hidden"><td colspan="5"><div id="db-instances-${encodeURIComponent(String(d.id))}"></div></td></tr>`).join('');
+}
+
+async function install() {
+  const r = await GoPilot.api('POST', `/api/servers/${sid}/databases`, {
+    type: document.getElementById('db-type').value,
+    version: document.getElementById('db-version').value,
+    bind: document.getElementById('db-bind').value,
+  });
+  if (r.ok) {
+    GoPilot.closeModal('install-modal');
+    // Show credentials immediately (one-time view).
+    const credStr = JSON.stringify(r.data, null, 2);
+    document.getElementById('creds-content').textContent = credStr;
+    GoPilot.openModal('creds-modal');
+    load();
+  } else GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'Install failed');
+}
+
+// --- Instance management (PostgreSQL only) ---
+function openInstanceModal(btn) {
+  instanceDb = { id: btn.dataset.id, type: btn.dataset.type };
+  const note = document.getElementById('instance-modal-note');
+  if (btn.dataset.type === 'postgres') {
+    note.textContent = 'Creates a real PostgreSQL database + user on the server. The generated password is shown ONCE after creation.';
+  } else {
+    // Honest pre-warning; the click can still proceed and will surface the
+    // backend's explicit 501 error.
+    note.innerHTML = GoPilot.esc(`Instance create only works for PostgreSQL today — the API returns an explicit "only implemented for PostgreSQL" error for ${btn.dataset.type}.`) + ' ' + GoPilot.badgeNI('PostgreSQL only');
+  }
+  document.getElementById('instance-db').value = `${btn.dataset.type} server #${btn.dataset.id}`;
+  document.getElementById('instance-name').value = '';
+  const err = document.getElementById('instance-error');
+  err.hidden = true;
+  err.textContent = '';
+  GoPilot.openModal('instance-modal');
+}
+
+async function createInstance() {
+  if (!instanceDb) return;
+  const name = document.getElementById('instance-name').value.trim();
+  if (!name) { GoPilot.toast('error', 'Database name required'); return; }
+  const err = document.getElementById('instance-error');
+  const r = await GoPilot.api('POST', `/api/servers/${sid}/databases/${instanceDb.id}/instances`, { name: name });
+  if (r.ok) {
+    GoPilot.closeModal('instance-modal');
+    // One-time password: display it once, prominently.
+    const d = r.data || {};
+    document.getElementById('creds-content').textContent =
+      `Database: ${d.name || name}\nUsername: ${d.username || name}\nPassword: ${d.password || '(not returned)'}\n\nShown once — store it now. It is not persisted.`;
+    GoPilot.openModal('creds-modal');
+    // Reveal the instance list with the new row.
+    const row = document.getElementById(`db-instances-row-${instanceDb.id}`);
+    if (row) {
+      row.classList.remove('hidden');
+      const tgl = document.querySelector(`[data-action="db-instances-toggle"][data-id="${instanceDb.id}"]`);
+      if (tgl) tgl.setAttribute('aria-expanded', 'true');
+    }
+    loadInstances(instanceDb.id, instanceDb.type);
+    return;
+  }
+  // Honest error display: real message + not-implemented badge on 501.
+  const msg = (r.data && r.data.error && r.data.error.message) || 'Create failed';
+  err.hidden = false;
+  err.innerHTML = GoPilot.esc(msg) + (r.status === 501 ? ' ' + GoPilot.badgeNI('PostgreSQL only') : '');
+  GoPilot.toast('error', msg);
+}
+
+async function toggleInstances(btn) {
+  const id = btn.dataset.id;
+  const type = btn.dataset.type;
+  const row = document.getElementById(`db-instances-row-${id}`);
+  if (!row) return;
+  const nowHidden = row.classList.toggle('hidden');
+  btn.setAttribute('aria-expanded', nowHidden ? 'false' : 'true');
+  if (!nowHidden) loadInstances(id, type);
+}
+
+async function loadInstances(dbId, type) {
+  const target = `db-instances-${dbId}`;
+  const r = await GoPilot.api('GET', `/api/servers/${sid}/databases/${dbId}/instances`);
+  if (!r.ok || !Array.isArray(r.data)) {
+    document.getElementById(target).innerHTML =
+      '<div class="drop-note">' + GoPilot.esc((r.data && r.data.error && r.data.error.message) || 'Could not load instances') + '</div>';
+    return;
+  }
+  GoPilot.renderTable(target, [
+    { label: 'Name', render: function (i) { return '<span class="mono text-sm">' + GoPilot.esc(i.name) + '</span>'; } },
+    { label: 'Username', render: function (i) { return '<span class="mono text-sm">' + GoPilot.esc(i.username) + '</span>'; } },
+    { label: 'Created', render: function (i) { return '<span class="text-sm">' + GoPilot.timeAgo(i.created_at) + '</span>'; } },
+    { label: 'Actions', render: function (i) {
+      return `<button type="button" class="btn btn-sm btn-danger" data-action="drop-instance" data-db="${encodeURIComponent(String(dbId))}" data-instance="${encodeURIComponent(String(i.id))}" data-name="${GoPilot.esc(i.name)}" aria-label="Drop database ${GoPilot.esc(i.name)}">Drop</button>`;
+    } },
+  ], r.data, {
+    caption: 'Database instances',
+    empty: type === 'postgres'
+      ? 'No instances yet — create one with the Create Database button.'
+      : 'Instance management is only implemented for PostgreSQL today.',
+  });
+}
+
+async function dropInstance(btn) {
+  const dbId = btn.dataset.db;
+  const instanceId = btn.dataset.instance;
+  const name = btn.dataset.name;
+  await GoPilot.confirm(`Drop database "${name}"? This permanently runs DROP DATABASE + DROP USER on the server.`, async function () {
+    const r = await GoPilot.api('DELETE', `/api/servers/${sid}/databases/${dbId}/instances/${instanceId}`, { confirm: 'YES' });
+    if (r.ok) { GoPilot.toast('success', 'Database dropped'); loadInstances(dbId, 'postgres'); }
+    else GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'Drop failed');
+  }, { title: 'Drop database', danger: true, okLabel: 'Drop', requireTextToMatch: 'YES' });
+}
+
+// "Forget record": the HONEST replacement for the old Delete action. The
+// backend refuses to uninstall a whole DB server; forget=true only removes
+// the GoPilot bookkeeping row after you removed the packages manually.
+async function forgetRecord(btn) {
+  const id = btn.dataset.id;
+  const type = btn.dataset.type;
+  await GoPilot.confirm('This only removes the GoPilot record — it does NOT uninstall anything on the server. Remove the packages manually first.', async function () {
+    const r = await GoPilot.api('DELETE', `/api/servers/${sid}/databases/${id}`, { confirm: 'YES', forget: 'true' });
+    if (r.ok) { GoPilot.toast('success', 'Record removed (nothing was uninstalled)'); load(); }
+    else GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'Remove failed');
+  }, {
+    title: 'Forget database record',
+    danger: true,
+    okLabel: 'Forget record',
+    requireTextToMatch: 'YES',
+    confirmHint: `Server uninstall is not implemented — the agent never removes packages (${type} server #${id}).`,
+  });
+}
+
+GoPilot.actions['open-modal'] = function (btn) { GoPilot.openModal(btn.dataset.modal); };
+GoPilot.actions['close-modal'] = function (btn) { GoPilot.closeModal(btn.dataset.modal); };
+GoPilot.actions['install-db'] = function () { install(); };
+GoPilot.actions['reload-dbs'] = function () { load(); };
+GoPilot.actions['show-creds'] = function () {
+  GoPilot.toast('info', 'Credentials were only shown at install time. Re-install to rotate.');
+};
+GoPilot.actions['db-instances-toggle'] = function (btn) { toggleInstances(btn); };
+GoPilot.actions['open-instance-modal'] = function (btn) { openInstanceModal(btn); };
+GoPilot.actions['create-instance'] = function () { createInstance(); };
+GoPilot.actions['drop-instance'] = function (btn) { dropInstance(btn); };
+GoPilot.actions['forget-db'] = function (btn) { forgetRecord(btn); };
+
+load();
+</script>
+{{end}}

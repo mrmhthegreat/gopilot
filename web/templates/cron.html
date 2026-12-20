@@ -1,0 +1,140 @@
+{{define "content"}}
+<div class="banner banner-info">Jobs run on the master's scheduler — it evaluates schedules every minute and executes allowlisted job types only (backup, deploy, ssl_renew, health_check, db_dump, log_rotate). Raw shell commands are not allowed.</div>
+<div class="toolbar">
+  <button type="button" class="btn btn-primary" data-action="open-modal" data-modal="create-modal" aria-label="Open the create cron job form">+ Create Job</button>
+  <button type="button" class="btn btn-secondary" data-action="reload-cron" aria-label="Refresh the cron job list">Refresh</button>
+</div>
+
+<div class="card">
+  <div id="cron-list"><div class="skeleton"></div></div>
+</div>
+
+<div class="modal-overlay" id="create-modal" role="dialog" aria-modal="true" aria-labelledby="create-modal-title">
+  <div class="modal">
+    <div class="modal-title" id="create-modal-title">Create Cron Job</div>
+    <label for="cron-name">Name</label>
+    <input id="cron-name" placeholder="nightly-backup" autocomplete="off">
+    <label for="cron-schedule">Schedule (5-field cron)</label>
+    <input id="cron-schedule" placeholder="*/5 * * * *" autocomplete="off" aria-describedby="cron-schedule-note">
+    <div id="cron-schedule-note" class="drop-note">5-field cron expression, e.g. "*/5 * * * *". Jobs run on the master's scheduler — every minute for schedule evaluation.</div>
+    <label for="cron-type">Type</label>
+    <select id="cron-type">
+      <option value="backup">backup</option>
+      <option value="deploy">deploy</option>
+      <option value="ssl_renew">ssl_renew</option>
+      <option value="health_check">health_check</option>
+      <option value="db_dump">db_dump</option>
+      <option value="log_rotate">log_rotate</option>
+    </select>
+    <div id="cron-type-legend" class="drop-note"></div>
+    <label for="cron-params">Params (JSON)</label>
+    <textarea id="cron-params" rows="3" placeholder='{"backup_id": 3}' aria-describedby="cron-params-note"></textarea>
+    <div id="cron-params-note" class="drop-note"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-primary" data-action="create-cron">Create</button>
+      <button type="button" class="btn btn-secondary" data-action="close-modal" data-modal="create-modal">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<script nonce="{{.Nonce}}">
+const sid = '{{.ServerID}}';
+
+// Required/expected params JSON per allowlisted job type (the backend
+// allowlist: backup, deploy, ssl_renew, health_check, db_dump, log_rotate —
+// "shell"/"script" are rejected).
+const CRON_PARAMS = {
+  backup: { hint: 'backup \u2192 {"backup_id": N} \u2014 ID of the backup job to run.', placeholder: '{"backup_id": 3}' },
+  deploy: { hint: 'deploy \u2192 {"project_id": N} \u2014 ID of the project to deploy.', placeholder: '{"project_id": 5}' },
+  ssl_renew: { hint: 'ssl_renew \u2192 {"domain": "example.com"} \u2014 or empty params to renew all certificates.', placeholder: '{"domain": "example.com"}' },
+  health_check: { hint: 'health_check \u2192 {"url": "http://127.0.0.1:8080/health"} \u2014 URL to probe.', placeholder: '{"url": "http://127.0.0.1:8080/health"}' },
+  db_dump: { hint: 'db_dump \u2014 not implemented yet.', placeholder: '{}' },
+  log_rotate: { hint: 'log_rotate \u2014 not implemented yet.', placeholder: '{}' },
+};
+
+function updateTypeNotes() {
+  const t = document.getElementById('cron-type').value;
+  const spec = CRON_PARAMS[t] || {};
+  document.getElementById('cron-params-note').textContent = spec.hint || '';
+  document.getElementById('cron-params').placeholder = spec.placeholder || '';
+  // Persistent honesty legend under the select: db_dump/log_rotate are
+  // allowlisted but NOT implemented — the scheduler skips them honestly.
+  document.getElementById('cron-type-legend').innerHTML =
+    GoPilot.badgeNI('db_dump / log_rotate not implemented yet') +
+    ' db_dump and log_rotate are not implemented yet — they will be skipped with an honest status.';
+}
+document.getElementById('cron-type').addEventListener('change', updateTypeNotes);
+updateTypeNotes();
+
+async function load() {
+  const r = await GoPilot.api('GET', `/api/servers/${sid}/cron`);
+  if (!r.ok) {
+    GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'Failed to load cron jobs');
+  }
+  const jobs = (r.ok && r.data) ? r.data : [];
+  GoPilot.renderTable('cron-list', [
+    { label: 'Name', render: function (j) { return GoPilot.esc(j.name); } },
+    { label: 'Type', render: function (j) { return GoPilot.esc(j.job_type); } },
+    { label: 'Schedule', render: function (j) { return '<span class="mono text-sm">' + GoPilot.esc(j.schedule) + '</span>'; } },
+    { label: 'Enabled', render: function (j) {
+      return `<button type="button" class="btn btn-sm ${j.enabled ? 'btn-success' : 'btn-secondary'}" data-action="cron-toggle" data-id="${encodeURIComponent(String(j.id))}" data-next="${j.enabled ? 'false' : 'true'}" aria-pressed="${j.enabled ? 'true' : 'false'}" aria-label="${GoPilot.esc((j.enabled ? 'Disable job ' : 'Enable job ') + j.name)}">${j.enabled ? 'On' : 'Off'}</button>`;
+    } },
+    { label: 'Last run', render: function (j) { return '<span class="text-sm">' + GoPilot.timeAgo(j.last_run_at) + '</span>'; } },
+    { label: 'Last status', render: statusBadge },
+    { label: 'Actions', render: function (j) {
+      return `<button type="button" class="btn btn-sm btn-danger" data-action="delete-cron" data-id="${encodeURIComponent(String(j.id))}" data-name="${GoPilot.esc(j.name)}" aria-label="Delete job ${GoPilot.esc(j.name)}">Delete</button>`;
+    } },
+  ], jobs, {
+    caption: 'Cron jobs on this server',
+    empty: 'No cron jobs yet — create one with the + Create Job button above.',
+  });
+}
+
+// Color-code the honest scheduler statuses: green success*, yellow skipped*,
+// red failed*.
+function statusBadge(j) {
+  const s = j.last_status || '';
+  if (!s) return '<span class="text-muted text-sm">never run</span>';
+  let cls = 'badge-warning';
+  if (s.indexOf('success') === 0) cls = 'badge-success';
+  else if (s.indexOf('failed') === 0) cls = 'badge-danger';
+  else if (s.indexOf('skipped') === 0) cls = 'badge-warning';
+  return `<span class="badge ${cls}" title="${GoPilot.esc(s)}">${GoPilot.esc(s)}</span>`;
+}
+
+async function create() {
+  const r = await GoPilot.api('POST', `/api/servers/${sid}/cron`, {
+    name: document.getElementById('cron-name').value,
+    schedule: document.getElementById('cron-schedule').value,
+    job_type: document.getElementById('cron-type').value,
+    params: document.getElementById('cron-params').value,
+  });
+  if (r.ok) { GoPilot.closeModal('create-modal'); GoPilot.toast('success', 'Job created'); load(); }
+  else GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'Create failed');
+}
+
+async function toggleJob(btn) {
+  const next = btn.dataset.next === 'true';
+  const r = await GoPilot.api('POST', `/api/servers/${sid}/cron/${btn.dataset.id}/toggle`, { enabled: next });
+  if (r.ok) { GoPilot.toast('success', next ? 'Job enabled' : 'Job disabled'); load(); }
+  else GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'Toggle failed');
+}
+
+async function del(id, name) {
+  await GoPilot.confirm(`Delete cron job "${name}"?`, async function () {
+    const r = await GoPilot.api('DELETE', `/api/servers/${sid}/cron/${id}`);
+    if (r.ok) { GoPilot.toast('success', 'Deleted'); load(); }
+    else GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'Delete failed');
+  }, { title: 'Delete cron job', danger: true, okLabel: 'Delete' });
+}
+
+GoPilot.actions['open-modal'] = function (btn) { GoPilot.openModal(btn.dataset.modal); };
+GoPilot.actions['close-modal'] = function (btn) { GoPilot.closeModal(btn.dataset.modal); };
+GoPilot.actions['create-cron'] = function () { create(); };
+GoPilot.actions['reload-cron'] = function () { load(); };
+GoPilot.actions['cron-toggle'] = function (btn) { toggleJob(btn); };
+GoPilot.actions['delete-cron'] = function (btn) { del(btn.dataset.id, btn.dataset.name); };
+
+load();
+</script>
+{{end}}

@@ -1,0 +1,68 @@
+{{define "content"}}
+<div class="banner banner-warning">This is a workaround, not an official Oracle feature. Rules can change. Use at your own risk. Upgrading to Pay-As-You-Go (staying within Always-Free limits) is Oracle's supported way to avoid reclamation.</div>
+<div class="banner banner-info">When enabled, the Agent runs a lightweight job every N hours for a set number of minutes. The job runs at <code>nice 19</code>, targets 25-30% total CPU (never 100%), skips if real load is above the target, and enforces a hard max of 30 minutes. Cloud idle rules are measured over days (95th percentile CPU over 7 days), so very short jobs may have little effect.</div>
+<div class="card">
+  <div class="card-title">Settings</div>
+  <form id="ka-form">
+    <label><input type="checkbox" id="enabled"> Enable Keep-Alive Check</label>
+    <div class="form-grid-3 mt-4">
+      <div><label for="interval">Interval (hours, 1-24)</label><input id="interval" type="number" min="1" max="24" value="2"></div>
+      <div><label for="duration">Duration (minutes, 1-30, hard max)</label><input id="duration" type="number" min="1" max="30" value="10"></div>
+      <div><label for="target">Target CPU % (25-30)</label><input id="target" type="number" min="25" max="30" value="25"></div>
+    </div>
+    <div class="mt-4 flex gap-2">
+      <button type="button" class="btn btn-primary" id="save-btn" data-action="ka-save">Save Settings</button>
+      <button type="button" class="btn btn-success" id="run-btn" data-action="ka-run">Run Now</button>
+    </div>
+  </form>
+  <div id="result" class="mt-2"></div>
+  <div id="last-run" class="mt-2 text-muted text-sm"></div>
+</div>
+<script nonce="{{.Nonce}}">
+const sid = '{{.ServerID}}';
+
+async function load() {
+  const r = await GoPilot.api('GET', `/api/servers/${sid}/keepalive`);
+  const st = (r.data && r.data.settings) ? r.data.settings : {};
+  const cb = document.getElementById('enabled');
+  if (cb) cb.checked = !!st.enabled;
+  document.getElementById('interval').value = st.interval_hours || 2;
+  document.getElementById('duration').value = st.duration_minutes || 10;
+  document.getElementById('target').value = st.target_cpu_pct || 25;
+  if (st.last_run_at) {
+    document.getElementById('last-run').textContent =
+      'Last run: ' + GoPilot.esc(st.last_run_at) + ' (duration: ' + GoPilot.esc(st.last_run_duration || 0) + 's)';
+  }
+}
+
+async function save() {
+  const btn = document.getElementById('save-btn');
+  GoPilot.setLoading(btn, true);
+  const r = await GoPilot.api('PUT', `/api/servers/${sid}/keepalive`, {
+    enabled: document.getElementById('enabled').checked,
+    interval_hours: parseInt(document.getElementById('interval').value),
+    duration_minutes: parseInt(document.getElementById('duration').value),
+    target_cpu_pct: parseInt(document.getElementById('target').value),
+  });
+  GoPilot.setLoading(btn, false);
+  if (r.ok) { GoPilot.toast('success', 'Saved.'); load(); }
+  else { GoPilot.toast('error', r.data?.error?.message || 'Save failed'); }
+}
+
+async function runNow() {
+  const btn = document.getElementById('run-btn');
+  GoPilot.setLoading(btn, true);
+  GoPilot.toast('info', 'Running keep-alive job...');
+  const r = await GoPilot.api('POST', `/api/servers/${sid}/keepalive/run`);
+  GoPilot.setLoading(btn, false);
+  if (r.ok) { GoPilot.toast('success', 'Keep-alive job completed.'); load(); }
+  else { GoPilot.toast('error', r.data?.error?.message || 'Run failed'); }
+}
+
+// F8 fix: delegated actions instead of Alpine @click handlers.
+GoPilot.actions['ka-save'] = function () { save(); };
+GoPilot.actions['ka-run'] = function () { runNow(); };
+
+load();
+</script>
+{{end}}

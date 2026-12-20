@@ -1,0 +1,115 @@
+{{define "content"}}
+<div class="stats-grid">
+  <div class="stat-card"><div class="stat-label">CPU</div><div class="stat-value" id="m-cpu">-</div><div class="stat-sub" id="m-cpu-sub"></div></div>
+  <div class="stat-card"><div class="stat-label">RAM</div><div class="stat-value" id="m-ram">-</div><div class="stat-sub" id="m-ram-sub"></div></div>
+  <div class="stat-card"><div class="stat-label">Disk</div><div class="stat-value" id="m-disk">-</div><div class="stat-sub" id="m-disk-sub"></div></div>
+  <div class="stat-card"><div class="stat-label">Load (1/5/15m)</div><div class="stat-value" id="m-load">-</div><div class="stat-sub" id="m-load-sub"></div></div>
+</div>
+<div class="chart-grid">
+  <div class="card"><div class="card-title">CPU Usage</div><div class="chart-container"><canvas id="cpu-chart" role="img" aria-label="CPU usage over time"></canvas></div></div>
+  <div class="card"><div class="card-title">RAM Usage</div><div class="chart-container"><canvas id="ram-chart" role="img" aria-label="RAM usage over time"></canvas></div></div>
+  <div class="card"><div class="card-title">Network (up/down)</div><div class="chart-container"><canvas id="net-chart" role="img" aria-label="Network throughput over time"></canvas></div></div>
+  <div class="card"><div class="card-title">Disk Usage</div><div class="chart-container"><canvas id="disk-chart" role="img" aria-label="Disk usage over time"></canvas></div></div>
+</div>
+<p class="drop-note">Charts start with up to 2h of stored history; the scheduler also collects metrics in the background.</p>
+<div class="card">
+  <div class="card-header"><div class="card-title">Alerts</div><button type="button" class="btn btn-sm btn-secondary" data-action="load-alerts" aria-label="Refresh alerts">Refresh</button></div>
+  <div class="table-scroll">
+    <table><thead><tr><th>Server</th><th>Type</th><th>Message</th><th>Severity</th><th>Triggered</th><th>Action</th></tr></thead>
+    <tbody id="alerts-list"><tr><td colspan="6"><div class="skeleton"></div></td></tr></tbody></table>
+  </div>
+</div>
+<!-- F42 fix: chart.js is only loaded here, not on every page. -->
+<script nonce="{{.Nonce}}" src="/static/js/chart.js?v={{.BuildVersion}}"
+        integrity="sha384-0+sd/eGAuV/Wbe40wc55AF8iknJDZsGpks9HUItnKD7QbrJ89IvH8rQtpnzImfO5"
+        crossorigin="anonymous"></script>
+<script nonce="{{.Nonce}}">
+const sid = '{{.ServerID}}';
+// The network chart max is DYNAMIC now (no hardcoded 5000): it rescales with
+// at least 1 KB/s floor, ~25% headroom, rounded up to whole KB/s.
+const cpuChart = new MetricChart(document.getElementById('cpu-chart'), {label:'CPU',max:100,unit:'%'});
+const ramChart = new MetricChart(document.getElementById('ram-chart'), {label:'RAM',max:100,unit:'%',color:'#22c55e',bgColor:'rgba(34,197,94,0.1)'});
+const netChart = new MetricChart(document.getElementById('net-chart'), {label:'Network',max:1024,unit:' KB/s',color:'#eab308',bgColor:'rgba(234,179,8,0.1)'});
+const diskChart = new MetricChart(document.getElementById('disk-chart'), {label:'Disk',max:100,unit:'%',color:'#a855f7',bgColor:'rgba(168,85,247,0.1)'});
+
+function ramPctOf(m) { return m.ram_total ? (m.ram_used / m.ram_total * 100) : 0; }
+function diskPctOf(m) { return m.disk_total ? (m.disk_used / m.disk_total * 100) : 0; }
+
+// Rescale the network chart: max(net_up, net_down, peak of stored data) with
+// ~25% headroom, rounded up to a whole KB/s, never below 1 KB/s.
+function updateNetMax(m) {
+  const peakData = (netChart.data || []).reduce(function (mx, v) { return Math.max(mx, v || 0); }, 0);
+  const peak = Math.max(peakData, m ? Math.max(m.net_up || 0, m.net_down || 0) : 0);
+  const next = Math.max(1024, Math.ceil((peak * 1.25) / 1024) * 1024);
+  if (next !== netChart.options.max) {
+    netChart.options.max = next;
+    netChart.draw();
+  }
+}
+
+function applyStatCards(m) {
+  document.getElementById('m-cpu').textContent = (m.cpu_pct || 0).toFixed(1) + '%';
+  document.getElementById('m-ram').textContent = ramPctOf(m).toFixed(1) + '%';
+  document.getElementById('m-disk').textContent = diskPctOf(m).toFixed(1) + '%';
+  document.getElementById('m-load').textContent = (m.load1 || 0).toFixed(2);
+  document.getElementById('m-ram-sub').textContent = GoPilot.formatBytes(m.ram_used) + ' / ' + GoPilot.formatBytes(m.ram_total);
+  document.getElementById('m-disk-sub').textContent = GoPilot.formatBytes(m.disk_used) + ' / ' + GoPilot.formatBytes(m.disk_total);
+  document.getElementById('m-load-sub').textContent = `${(m.load5 || 0).toFixed(2)} / ${(m.load15 || 0).toFixed(2)}`;
+}
+
+// Seed all charts with up to 2h of stored history BEFORE live polling starts.
+async function seedHistory() {
+  const r = await GoPilot.api('GET', `/api/servers/${sid}/monitor/history?hours=2`);
+  if (!r.ok || !r.data || !Array.isArray(r.data.samples) || !r.data.samples.length) return;
+  const samples = r.data.samples;
+  cpuChart.setData(samples.map(s => s.cpu_pct || 0));
+  ramChart.setData(samples.map(ramPctOf));
+  netChart.setData(samples.map(s => s.net_up || 0));
+  diskChart.setData(samples.map(diskPctOf));
+  updateNetMax(samples[samples.length - 1]);
+  applyStatCards(samples[samples.length - 1]);
+}
+
+// F44 fix: skip collection while the document is hidden (tab in background).
+async function collectMetrics() {
+  if (document.hidden) return;
+  const r = await GoPilot.api('POST', `/api/servers/${sid}/monitor/collect`);
+  if (!r.ok) return;
+  const m = r.data;
+  applyStatCards(m);
+  cpuChart.push(m.cpu_pct);
+  ramChart.push(ramPctOf(m));
+  netChart.push(m.net_up);
+  diskChart.push(diskPctOf(m));
+  updateNetMax(m);
+}
+async function loadAlerts() {
+  const r = await GoPilot.api('GET', `/api/servers/${sid}/monitor/alerts`);
+  const tb = document.getElementById('alerts-list');
+  if (!r.data || !r.data.length) { tb.innerHTML = '<tr><td colspan="6"><div class="empty-state"><div class="empty-icon">&#128276;</div><div class="empty-title">No alerts</div><div class="empty-body">Threshold alerts will appear here when triggered.</div></div></td></tr>'; return; }
+  // F13 fix: escape all dynamic fields.
+  tb.innerHTML = r.data.map(a => `<tr>
+    <td>${GoPilot.esc(a.server_id)}</td>
+    <td>${GoPilot.esc(a.type)}</td>
+    <td>${GoPilot.esc(a.message)}</td>
+    <td><span class="badge badge-${a.severity==='critical'?'danger':'warning'}">${GoPilot.esc(a.severity)}</span></td>
+    <td class="text-sm">${GoPilot.timeAgo(a.triggered_at)}</td>
+    <td><button type="button" class="btn btn-sm btn-secondary" data-action="ack-alert" data-id="${encodeURIComponent(a.id)}" aria-label="Acknowledge alert">Ack</button></td>
+  </tr>`).join('');
+}
+async function ackAlert(id) {
+  await GoPilot.api('POST', `/api/servers/${sid}/monitor/alerts/${id}/acknowledge`);
+  loadAlerts();
+}
+
+GoPilot.actions['load-alerts'] = function () { loadAlerts(); };
+GoPilot.actions['ack-alert'] = function (btn) { ackAlert(btn.dataset.id); };
+
+loadAlerts();
+(async function init() {
+  await seedHistory();       // stored history first...
+  collectMetrics();          // ...then live points every 10 seconds.
+  setInterval(collectMetrics, 10000);
+})();
+</script>
+{{end}}

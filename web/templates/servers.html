@@ -1,0 +1,194 @@
+{{define "content"}}
+<div class="toolbar">
+  <label for="search" class="sr-only">Search servers</label>
+  <input type="text" id="search" placeholder="Search by name or IP..." class="w-full">
+  <button type="button" class="btn btn-secondary" data-action="export-csv" aria-label="Export the servers table as CSV">Export CSV</button>
+  <a href="/servers/add" class="btn btn-primary">+ Add Server</a>
+</div>
+
+<div class="card">
+  <div class="table-scroll">
+    <table id="servers-table">
+      <thead>
+        <tr><th></th><th>Name</th><th>IP</th><th>Region</th><th>Provider</th><th>Status</th><th>Last seen</th><th>Actions</th></tr>
+      </thead>
+      <tbody id="server-list">
+        <tr><td colspan="8"><div class="skeleton"></div></td><td><div class="skeleton"></div></td><td><div class="skeleton"></div></td><td><div class="skeleton"></div></td><td><div class="skeleton"></div></td><td><div class="skeleton"></div></td><td><div class="skeleton"></div></td><td><div class="skeleton"></div></td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{{if eq .Role "admin"}}
+<!-- AUTH-12: per-server Access modal. Admin-only (the ACL endpoints require a
+     global admin). Users with a row here can access this server with the
+     per-server role; admins always bypass. -->
+<form id="acl-modal" class="modal-overlay" hidden>
+  <div class="modal">
+    <div class="modal-header">
+      <div class="modal-title">Server access &mdash; <span id="acl-server-name"></span></div>
+      <button type="button" class="modal-close" data-modal-close>&times;</button>
+    </div>
+    <div class="modal-body">
+      <p class="text-muted">Global admins always have access. Grant other users per-server roles below.</p>
+      <table class="table">
+        <thead>
+          <tr><th>User</th><th>Role on this server</th><th></th></tr>
+        </thead>
+        <tbody id="acl-tbody"><tr><td colspan="3" class="text-muted">Loading&hellip;</td></tr></tbody>
+      </table>
+      <div class="acl-add-row">
+        <label>
+          <span>User</span>
+          <select id="acl-add-user"></select>
+        </label>
+        <label>
+          <span>Role</span>
+          <select id="acl-add-role">
+            <option value="viewer">viewer</option>
+            <option value="developer">developer</option>
+            <option value="admin">admin</option>
+          </select>
+        </label>
+        <button type="button" class="btn btn-sm btn-primary" id="acl-add-btn">Grant access</button>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn btn-secondary" data-modal-close>Close</button>
+    </div>
+  </div>
+</form>
+{{end}}
+
+<script nonce="{{.Nonce}}">
+// F17 fix: removed the duplicate hx-get that returned JSON into a tbody.
+// Vanilla JS loadServers() is the single source of truth.
+// AUTH-12: admins additionally get an "Access" button per server.
+const isAdmin = {{if eq .Role "admin"}}true{{else}}false{{end}};
+let aclServerId = null;
+
+async function loadServers(search) {
+  const url = '/api/servers' + (search ? '?search=' + encodeURIComponent(search) : '');
+  const resp = await GoPilot.api('GET', url);
+  const tbody = document.getElementById('server-list');
+  if (!resp.ok || !resp.data || !resp.data.length) {
+    tbody.innerHTML = '<tr><td colspan="8"><div class="empty-state"><div class="empty-icon"><svg viewBox="0 0 24 24" width="32" height="32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></div><div class="empty-title">No servers yet</div><div class="empty-body">Add an existing server via SSH, or create one on a cloud provider.</div><a href="/servers/add" class="btn btn-primary">+ Add Server</a></div></td></tr>';
+    return;
+  }
+  // F13 fix: every dynamic field escaped.
+  tbody.innerHTML = resp.data.map(s => {
+    const dot = GoPilot.statusDot(s.status);
+    const badge = s.status === 'online' ? 'success' : 'danger';
+    const accessBtn = isAdmin
+      ? `<button type="button" class="btn btn-sm btn-secondary" data-acl-open="${encodeURIComponent(s.id)}" data-acl-name="${GoPilot.esc(s.name)}">Access</button>`
+      : '';
+    return `<tr>
+      <td>${dot}</td>
+      <td><a href="/servers/${encodeURIComponent(s.id)}/sites">${GoPilot.esc(s.name)}</a></td>
+      <td class="mono">${GoPilot.esc(s.ip)}</td>
+      <td>${GoPilot.esc(s.region || '-')}</td>
+      <td>${GoPilot.esc(s.provider || '-')}</td>
+      <td><span class="badge badge-${badge}">${GoPilot.esc(s.status)}</span></td>
+      <td>${GoPilot.timeAgo(s.last_seen_at)}</td>
+      <td><a href="/servers/${encodeURIComponent(s.id)}/sites" class="btn btn-sm btn-secondary">Manage</a> ${accessBtn}</td>
+    </tr>`;
+  }).join('');
+}
+document.getElementById('search').addEventListener('input', e => loadServers(e.target.value));
+loadServers();
+
+// --- AUTH-12: per-server Access modal (admin only) ---
+// The modal markup above is rendered only for admins; the listeners are
+// registered only when the elements exist.
+if (isAdmin) {
+
+function roleOptions(current) {
+  return ['viewer', 'developer', 'admin'].map(r =>
+    `<option value="${r}"${r === current ? ' selected' : ''}>${r}</option>`).join('');
+}
+
+async function loadACL() {
+  const tbody = document.getElementById('acl-tbody');
+  const r = await GoPilot.api('GET', '/api/servers/' + encodeURIComponent(aclServerId) + '/acl');
+  if (!r.ok) {
+    tbody.innerHTML = '<tr><td colspan="3" class="text-muted">Failed to load.</td></tr>';
+    return;
+  }
+  const rows = r.data || [];
+  if (!rows.length) {
+    tbody.innerHTML = '<tr><td colspan="3" class="text-muted">No per-server grants yet. Global admins always have access.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = rows.map(e => `<tr>
+    <td>${GoPilot.esc(e.username || ('user #' + e.user_id))}</td>
+    <td><select data-acl-role="${encodeURIComponent(e.user_id)}">${roleOptions(e.role)}</select></td>
+    <td><button type="button" class="btn btn-sm btn-danger" data-acl-remove="${encodeURIComponent(e.user_id)}">Remove</button></td>
+  </tr>`).join('');
+}
+
+async function loadACLUsers() {
+  const sel = document.getElementById('acl-add-user');
+  const r = await GoPilot.api('GET', '/api/users');
+  if (!r.ok) return;
+  sel.innerHTML = (r.data || []).map(u =>
+    `<option value="${encodeURIComponent(u.id)}">${GoPilot.esc(u.username)}</option>`).join('');
+}
+
+function openACL(serverId, serverName) {
+  aclServerId = serverId;
+  document.getElementById('acl-server-name').textContent = serverName;
+  const modal = document.getElementById('acl-modal');
+  modal.hidden = false;
+  modal.classList.add('open');
+  loadACL();
+  loadACLUsers();
+}
+
+document.getElementById('server-list').addEventListener('click', e => {
+  const btn = e.target.closest('[data-acl-open]');
+  if (!btn) return;
+  openACL(btn.getAttribute('data-acl-open'), btn.getAttribute('data-acl-name'));
+});
+
+document.getElementById('acl-tbody').addEventListener('change', async e => {
+  const sel = e.target.closest('[data-acl-role]');
+  if (!sel) return;
+  const r = await GoPilot.api('PUT', '/api/servers/' + encodeURIComponent(aclServerId) + '/acl', {
+    user_id: parseInt(sel.getAttribute('data-acl-role'), 10),
+    role: sel.value,
+  });
+  if (r.ok) GoPilot.toast('success', 'Role updated');
+  else GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'update failed');
+});
+
+document.getElementById('acl-tbody').addEventListener('click', async e => {
+  const btn = e.target.closest('[data-acl-remove]');
+  if (!btn) return;
+  if (!confirm('Remove this user\'s access to the server?')) return;
+  const uid = btn.getAttribute('data-acl-remove');
+  const r = await GoPilot.api('DELETE', '/api/servers/' + encodeURIComponent(aclServerId) + '/acl/' + encodeURIComponent(uid));
+  if (r.ok) { GoPilot.toast('success', 'Access removed'); loadACL(); }
+  else GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'remove failed');
+});
+
+document.getElementById('acl-add-btn').addEventListener('click', async () => {
+  const userId = parseInt(document.getElementById('acl-add-user').value, 10);
+  const role = document.getElementById('acl-add-role').value;
+  if (!userId) { GoPilot.toast('error', 'Pick a user first'); return; }
+  const r = await GoPilot.api('PUT', '/api/servers/' + encodeURIComponent(aclServerId) + '/acl', {
+    user_id: userId,
+    role: role,
+  });
+  if (r.ok) { GoPilot.toast('success', 'Access granted'); loadACL(); }
+  else GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'grant failed');
+});
+
+} // end isAdmin
+
+// CSV export: reads the rendered #servers-table DOM (RFC 4180 escaping
+// lives in GoPilot.exportTableCSV) and downloads servers-YYYYMMDD.csv.
+GoPilot.actions['export-csv'] = function () {
+  GoPilot.exportTableCSV('servers-table', 'servers');
+};
+</script>
+{{end}}

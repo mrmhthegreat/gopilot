@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GoPilot: manage many Linux servers from one secure panel</title>
+  <meta name="description" content="GoPilot is a self-hosted control panel for Linux servers. One Master, a lightweight Agent on every server: Nginx, SSL, deployments, databases, backups and monitoring from a web UI or CLI.">
+  <meta name="theme-color" content="#0b7a75">
+  <meta property="og:title" content="GoPilot">
+  <meta property="og:description" content="Manage many Linux servers from one secure panel.">
+  <meta property="og:type" content="website">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap">
+      <a class="brand" href="./"><img src="assets/favicon.svg" alt="" width="28" height="28">GoPilot</a>
+      <nav class="topnav" aria-label="Main">
+        <a href="docs/index.html">Docs</a>
+        <a href="docs/SECURITY.html">Security</a>
+        <a href="https://github.com/mhmhthegreat/gopilot">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="wrap">
+        <h1>GoPilot</h1>
+        <p class="tagline">Manage many Linux servers from one secure panel.</p>
+        <p class="lede">One Master, plus a lightweight Agent on every server. Run Nginx sites, SSL, deployments, databases, backups and monitoring from a web UI or a CLI.</p>
+
+        <div class="install">
+          <header><span>Install the Master</span><button type="button" id="copy" aria-label="Copy the install commands">Copy</button></header>
+<pre id="cmd"><span class="c"># download the installer, read it, then run it</span>
+curl -fsSLO \
+  https://github.com/mhmhthegreat/gopilot/releases/latest/download/install.sh
+less install.sh
+bash install.sh</pre>
+        </div>
+
+        <div class="actions">
+          <a class="btn primary" href="docs/INSTALL.html">Read the install guide</a>
+          <a class="btn" href="https://github.com/mhmhthegreat/gopilot">View on GitHub</a>
+        </div>
+        <p class="version" id="version" aria-live="polite"></p>
+      </div>
+    </section>
+
+    <section class="block">
+      <div class="wrap">
+        <h2>What you can manage</h2>
+        <p class="intro">Everything a small team needs to run its own servers, without a shell session for each task.</p>
+        <div class="features">
+          <div><h3>Servers</h3><p>Add a server over SSH and GoPilot installs the Agent for you. See every server and its status in one list.</p></div>
+          <div><h3>Deployments</h3><p>Deploy Python, Node, Go, Rust and Laravel apps from Git. Builds run in the background with live logs and roll back if the health check fails.</p></div>
+          <div><h3>Sites and SSL</h3><p>Create Nginx sites, point a domain at them and get a Let's Encrypt certificate that renews itself.</p></div>
+          <div><h3>Databases</h3><p>Create PostgreSQL, MySQL, MongoDB and Redis instances with generated credentials.</p></div>
+          <div><h3>Backups</h3><p>Encrypted backups with retention, plus a test restore that proves an archive works before you need it.</p></div>
+          <div><h3>Monitoring</h3><p>CPU, memory and disk history, with alerts to Slack, Telegram or email even when nobody is watching the dashboard.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="block">
+      <div class="wrap">
+        <h2>How it works</h2>
+        <p class="intro">Agents connect out to the Master, so your servers do not need an open management port.</p>
+        <figure class="diagram" style="margin-inline:auto">
+          <svg viewBox="0 0 720 250" role="img" aria-labelledby="dt dd">
+            <title id="dt">GoPilot architecture</title>
+            <desc id="dd">A browser or CLI connects to the Master over HTTPS. Agents on each managed server connect out to the Master over mutual TLS.</desc>
+            <defs>
+              <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" class="head"/></marker>
+            </defs>
+            <rect class="box" x="10" y="85" width="150" height="80" rx="10"/>
+            <text class="t" x="85" y="121" text-anchor="middle">Browser or CLI</text>
+            <text class="s" x="85" y="142" text-anchor="middle">You</text>
+
+            <rect class="core" x="255" y="50" width="215" height="150" rx="12"/>
+            <text class="tc" x="362" y="115" text-anchor="middle">Master</text>
+            <text class="sc" x="362" y="138" text-anchor="middle">Web UI, API, CA, vault</text>
+
+            <rect class="box" x="570" y="14" width="140" height="48" rx="10"/>
+            <text class="t" x="640" y="43" text-anchor="middle">Server 1</text>
+            <rect class="box" x="570" y="101" width="140" height="48" rx="10"/>
+            <text class="t" x="640" y="130" text-anchor="middle">Server 2</text>
+            <rect class="box" x="570" y="188" width="140" height="48" rx="10"/>
+            <text class="t" x="640" y="217" text-anchor="middle">Server 3</text>
+
+            <path class="ln" d="M160 125H253" marker-end="url(#arrow)"/>
+            <text class="s" x="206" y="115" text-anchor="middle">HTTPS</text>
+
+            <path class="ln" d="M568 40 472 98" marker-end="url(#arrow)"/>
+            <path class="ln" d="M568 125H472" marker-end="url(#arrow)"/>
+            <path class="ln" d="M568 212 472 152" marker-end="url(#arrow)"/>
+            <text class="s" x="521" y="117" text-anchor="middle">mTLS</text>
+          </svg>
+        </figure>
+        <p class="intro" style="margin-bottom:0">Each Agent holds its own key and only runs commands the Master has signed.</p>
+      </div>
+    </section>
+
+    <section class="block">
+      <div class="wrap">
+        <h2>Built to be audited</h2>
+        <p class="intro">GoPilot has root-level reach, so the design assumes things can go wrong.</p>
+        <ul class="points">
+          <li><strong>No inbound management port.</strong> Agents connect out to the Master over mutual TLS 1.3.</li>
+          <li><strong>Signed commands, fixed actions.</strong> Every command is signed with Ed25519 and checked by the Agent. Agents run a fixed list of actions, not arbitrary shell strings.</li>
+          <li><strong>Secrets stay encrypted.</strong> Environment variables, deploy keys and credentials are sealed in an encrypted vault.</li>
+          <li><strong>A tamper-evident audit log.</strong> Every change goes into a hash-chained journal you can export.</li>
+        </ul>
+        <p style="margin:1.6rem 0 0"><a href="docs/THREAT_MODEL.html">Read the threat model</a></p>
+      </div>
+    </section>
+
+    <section class="block">
+      <div class="wrap">
+        <h2>Get started</h2>
+        <p class="intro">From download to your first managed server in four steps.</p>
+        <ol class="steps">
+          <li>Install the Master with the script above. It checks the checksum and signature first.</li>
+          <li>Start <code>gopilot-master</code> and choose a vault passphrase.</li>
+          <li>Create the first admin with the one-time setup token the Master prints.</li>
+          <li>Open the web UI and add your first server.</li>
+        </ol>
+        <a class="btn primary" href="docs/INSTALL.html">Full install guide</a>
+      </div>
+    </section>
+
+    <section class="block">
+      <div class="wrap">
+        <h2>Documentation</h2>
+        <ul class="doclist" style="margin-top:2rem">
+          <li><a href="docs/INSTALL.html">Installation<span>Install, first run, upgrades</span></a></li>
+          <li><a href="docs/DEPLOY.html">Deployments<span>Projects, releases, rollback</span></a></li>
+          <li><a href="docs/OPERATIONS.html">Operations<span>Key rotation, access, API tokens</span></a></li>
+          <li><a href="docs/CLI.html">Command line<span>The gopilot CLI</span></a></li>
+          <li><a href="docs/MONITORING.html">Monitoring<span>Metrics and alerts</span></a></li>
+          <li><a href="docs/ARCHITECTURE.html">Architecture<span>How the parts fit together</span></a></li>
+          <li><a href="docs/THREAT_MODEL.html">Threat model<span>What is protected, and what is not</span></a></li>
+          <li><a href="docs/API_OUTLINE.html">API reference<span>Endpoints and roles</span></a></li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap">
+      <div class="links">
+        <a href="https://github.com/mhmhthegreat/gopilot">Source code</a>
+        <a href="https://github.com/mhmhthegreat/gopilot/releases">Releases</a>
+        <a href="docs/CHANGELOG.html">Changelog</a>
+        <a href="docs/SECURITY.html">Security policy</a>
+        <a href="docs/CONTRIBUTING.html">Contributing</a>
+      </div>
+      <p>Released under the MIT License.</p>
+    </div>
+  </footer>
+
+  <script src="assets/site.js" defer></script>
+</body>
+</html>

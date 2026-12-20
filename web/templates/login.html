@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{.CSRFToken}}">
+  <title>GoPilot - Login</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230ea5e9'/%3E%3Cpath d='M8 16l4-4 4 4 4-4 4 4-8 8z' fill='%23fff'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/css/app.css?v={{.BuildVersion}}">
+  <script src="/static/js/app.js?v={{.BuildVersion}}" nonce="{{.Nonce}}"></script>
+</head>
+<body>
+<div class="login-wrapper">
+  <div class="login-card">
+    <div class="login-brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="6" fill="currentColor"/><path d="M8 16l4-4 4 4 4-4 4 4-8 8z" fill="#fff"/></svg>
+      GoPilot
+    </div>
+    <div class="login-subtitle">Secure Server Control Center</div>
+    <div id="session-expired" class="banner banner-warning" hidden>
+      Your session expired. Please log in again.
+    </div>
+    {{if .Sealed}}
+    <div class="banner banner-warning">Vault is sealed. Enter the passphrase to unseal, or log in if already unsealed.</div>
+    {{end}}
+    <form id="loginForm">
+      <label for="username">Username</label>
+      <input id="username" name="username" required autocomplete="username" autofocus>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" required autocomplete="current-password">
+      <label for="totp">2FA code (if enabled)</label>
+      <input id="totp" name="totp" inputmode="numeric" autocomplete="one-time-code">
+      <button type="submit" id="login-submit" class="btn btn-primary w-full mt-4">Log in</button>
+    </form>
+    <div id="result" class="mt-2"></div>
+  </div>
+</div>
+<script nonce="{{.Nonce}}">
+// Show the session-expired notice when redirected from api() (?expired=1).
+(function () {
+  var params = new URLSearchParams(window.location.search);
+  var el = document.getElementById('session-expired');
+  if (el && (params.get('expired') === '1')) {
+    el.hidden = false;
+  }
+})();
+document.getElementById('loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const submitBtn = document.getElementById('login-submit');
+  GoPilot.setLoading(submitBtn, true);
+  const r = await GoPilot.api('POST', '/api/auth/login', {
+    username: f.username.value,
+    password: f.password.value,
+    totp: f.totp.value || undefined,
+  });
+  if (r.ok) {
+    GoPilot.toast('success', 'Login successful. Redirecting...');
+    setTimeout(() => location.href = '/dashboard', 400);
+  } else if (r.status === 202 && r.data.challenge_token) {
+    // F28 fix: styled modal prompt instead of native prompt().
+    const code = await GoPilot.prompt('Enter your 2FA code:', '', { inputmode: 'numeric', title: '2FA required' });
+    if (!code) { GoPilot.setLoading(submitBtn, false); return; }
+    const r2 = await GoPilot.api('POST', '/api/auth/2fa/verify', {
+      challenge_token: r.data.challenge_token,
+      totp_code: code,
+    });
+    if (r2.ok) {
+      GoPilot.toast('success', 'Login successful. Redirecting...');
+      setTimeout(() => location.href = '/dashboard', 400);
+    } else {
+      GoPilot.toast('error', '2FA verification failed.');
+      GoPilot.setLoading(submitBtn, false);
+    }
+  } else {
+    GoPilot.toast('error', r.data?.error?.message || 'Login failed');
+    GoPilot.setLoading(submitBtn, false);
+  }
+});
+</script>
+</body>
+</html>

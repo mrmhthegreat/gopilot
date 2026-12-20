@@ -1,0 +1,312 @@
+{{define "content"}}
+<div class="banner banner-warning">SSH port and root-login changes are applied FOR REAL with a 5-minute auto-revert unless you confirm. Verify access on the new settings before pressing Confirm.</div>
+
+<div class="stats-grid">
+  <div class="stat-card">
+    <div class="stat-label">Security Score</div>
+    <div class="stat-value score-good" id="sec-score">-</div>
+    <div class="stat-sub" id="sec-score-sub"></div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">UFW</div>
+    <div class="stat-value" id="sec-ufw">-</div>
+    <div class="stat-sub flex gap-2">
+      <button type="button" class="btn btn-sm btn-secondary" data-action="toggle-ufw" aria-label="Enable or disable UFW (applies for real)">Enable/Disable UFW</button>
+      <button type="button" class="btn btn-sm btn-secondary" data-action="preview-ufw" aria-label="Preview what the UFW change would run, without applying it">Preview</button>
+    </div>
+    <div class="drop-note">Enabling allows SSH (22/tcp) first, so you cannot lock yourself out.</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Fail2ban</div>
+    <div class="stat-value" id="sec-f2b">-</div>
+    <div class="stat-sub"><button type="button" class="btn btn-sm btn-secondary" data-action="toggle-f2b" aria-label="Toggle fail2ban">Toggle Fail2ban</button></div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Auto-updates</div>
+    <div class="stat-value" id="sec-auto">-</div>
+    <div class="stat-sub"><button type="button" class="btn btn-sm btn-secondary" data-action="toggle-auto" aria-label="Toggle automatic security updates">Toggle Auto-updates</button></div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <div class="card-title">Firewall Rules (UFW)</div>
+    <button type="button" class="btn btn-sm btn-secondary" data-action="reload-security" aria-label="Refresh security status">Refresh</button>
+  </div>
+  <div class="table-scroll">
+    <table>
+      <caption class="sr-caption">Current UFW port rules</caption>
+      <thead><tr><th>Port</th><th>Protocol</th><th>Action</th></tr></thead>
+      <tbody id="ufw-list"><tr><td colspan="3"><div class="skeleton"></div></td></tr></tbody>
+    </table>
+  </div>
+  <div id="ufw-preview-wrap" hidden class="mt-4">
+    <div class="card-title">UFW preview (not applied)</div>
+    <pre id="ufw-preview" class="mono text-sm"></pre>
+  </div>
+  <div class="form-grid mt-4">
+    <div>
+      <label for="port-num">Port</label>
+      <input id="port-num" type="number" placeholder="8080">
+    </div>
+    <div>
+      <label for="port-proto">Protocol</label>
+      <select id="port-proto"><option value="tcp">tcp</option><option value="udp">udp</option></select>
+    </div>
+  </div>
+  <div class="flex gap-2 mt-4">
+    <button type="button" class="btn btn-success btn-sm" data-action="open-port" aria-label="Open the port in UFW">Open Port</button>
+    <button type="button" class="btn btn-danger btn-sm" data-action="close-port" aria-label="Close the port in UFW">Close Port</button>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-title">SSH &amp; Root Login</div>
+  <div class="form-grid">
+    <div>
+      <label for="ssh-port">New SSH port</label>
+      <input id="ssh-port" type="number" placeholder="22">
+    </div>
+    <div>
+      <label class="spacer-label">.</label>
+      <button type="button" class="btn btn-primary w-full" data-action="change-ssh-port" aria-label="Apply the new SSH port with a 5-minute auto-revert">Change SSH Port</button>
+    </div>
+  </div>
+  <div class="form-grid mt-4">
+    <div>
+      <label for="root-login-select">Root password login</label>
+      <select id="root-login-select" aria-label="Enable or disable root password login">
+        <option value="false">Disabled</option>
+        <option value="true">Enabled</option>
+      </select>
+    </div>
+    <div>
+      <label class="spacer-label">.</label>
+      <button type="button" class="btn btn-primary w-full" data-action="apply-root-login" aria-label="Apply the root password login change with a 5-minute auto-revert">Apply Root Login Change</button>
+    </div>
+  </div>
+  <div id="rollback-banner" class="banner banner-warning hidden mt-4" role="alert">
+    <div id="rollback-msg"></div>
+    <div class="text-sm mt-1" id="rollback-sub"></div>
+    <div class="flex gap-2 mt-2">
+      <button type="button" class="btn btn-sm btn-success" data-action="confirm-pending-change" aria-label="Confirm the change and cancel the automatic revert">Confirm change (cancel auto-revert)</button>
+      <button type="button" class="btn btn-sm btn-secondary" data-action="cancel-rollback" title="Calls POST /security/rollback/cancel: tells the agent to drop its pending auto-revert so the change stays. This does NOT revert anything." aria-label="Cancel the pending revert on the agent so the change stays">Cancel pending revert (keep change)</button>
+    </div>
+  </div>
+</div>
+
+<script nonce="{{.Nonce}}">
+const sid = '{{.ServerID}}';
+// Tracks the change awaiting confirmation so "Confirm change" can re-send it
+// with confirm:"YES". null when a pending revert exists but we don't know
+// what change started it (e.g. discovered on page load).
+let pendingChange = null;
+
+async function load() {
+  const r = await GoPilot.api('GET', `/api/servers/${sid}/security`);
+  const st = r.data || {};
+  const score = st.score ?? st.security_score ?? '-';
+  setScore(score);
+  setToggle('sec-ufw', st.ufw_enabled);
+  setToggle('sec-f2b', st.fail2ban_enabled);
+  setToggle('sec-auto', st.auto_updates_enabled);
+  const tb = document.getElementById('ufw-list');
+  const rules = st.port_rules || st.rules || [];
+  if (!rules.length) {
+    tb.innerHTML = '<tr><td colspan="3" class="text-center text-muted">No rules</td></tr>';
+  } else {
+    // F13 fix: escape.
+    tb.innerHTML = rules.map(r => `<tr>
+      <td>${GoPilot.esc(r.port)}</td>
+      <td>${GoPilot.esc(r.protocol)}</td>
+      <td><span class="badge badge-${r.action === 'allow' ? 'success' : 'danger'}">${GoPilot.esc(r.action)}</span></td>
+    </tr>`).join('');
+  }
+  if (st.root_password_login !== undefined) {
+    document.getElementById('root-login-select').value = st.root_password_login ? 'true' : 'false';
+  }
+  // Surface an already-pending rollback discovered on load — but never
+  // clobber the banner the apply flow just showed for a KNOWN change.
+  // The master's record is not auto-cleared after a natural revert, so an
+  // expires_at in the past means the window is over.
+  const expired = st.rollback_timer_active && st.rollback_expires_at &&
+    new Date(st.rollback_expires_at).getTime() < Date.now();
+  if (st.rollback_timer_active && !expired) {
+    if (!pendingChange) {
+      showPendingBanner(
+        'A security change is pending auto-revert on the agent.',
+        st.rollback_expires_at
+          ? `It reverts automatically at ${st.rollback_expires_at} unless cancelled. If the change works, cancel the pending revert below; otherwise do nothing.`
+          : 'If the change works, cancel the pending revert below; otherwise do nothing and the agent will restore the previous config automatically.'
+      );
+      document.querySelector('#rollback-banner [data-action="confirm-pending-change"]').classList.add('hidden');
+    }
+  } else if (pendingChange || expired) {
+    // The 5-minute window elapsed (auto-reverted) or was confirmed.
+    hidePendingBanner();
+  }
+}
+
+function setScore(s) {
+  const el = document.getElementById('sec-score');
+  el.textContent = s;
+  el.className = 'stat-value ' + (s >= 80 ? 'score-good' : s >= 50 ? 'score-warn' : 'score-bad');
+}
+
+function setToggle(id, val) {
+  const el = document.getElementById(id);
+  el.textContent = val ? 'On' : 'Off';
+  el.className = 'stat-value ' + (val ? 'text-success' : 'text-danger');
+}
+
+function showPendingBanner(mainText, subText) {
+  document.getElementById('rollback-msg').textContent = mainText;
+  document.getElementById('rollback-sub').textContent = subText || '';
+  document.getElementById('rollback-banner').classList.remove('hidden');
+}
+
+function hidePendingBanner() {
+  pendingChange = null;
+  document.getElementById('rollback-banner').classList.add('hidden');
+}
+
+// --- UFW ---
+async function toggleUFW() {
+  const cur = document.getElementById('sec-ufw').textContent === 'On';
+  const next = !cur;
+  const r = await GoPilot.api('POST', `/api/servers/${sid}/security/ufw`, { enabled: next, apply: true });
+  if (r.ok) { GoPilot.toast('success', 'UFW ' + (next ? 'enabled (SSH 22/tcp allowed first)' : 'disabled')); load(); }
+  else GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'UFW change failed');
+}
+
+async function previewUFW() {
+  const cur = document.getElementById('sec-ufw').textContent === 'On';
+  const next = !cur;
+  const r = await GoPilot.api('POST', `/api/servers/${sid}/security/ufw`, { enabled: next, apply: false });
+  if (!r.ok) { GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'Preview failed'); return; }
+  // The preview text may arrive as a raw JSON string from the agent.
+  let text = (r.data && r.data.message) || 'No preview returned';
+  if (typeof text === 'string' && text.trim().indexOf('{') === 0) {
+    try {
+      const j = JSON.parse(text);
+      if (j && (j.preview || j.message)) text = j.preview || j.message;
+    } catch (e) { /* show the raw string */ }
+  }
+  document.getElementById('ufw-preview').textContent = String(text);
+  document.getElementById('ufw-preview-wrap').hidden = false;
+  GoPilot.toast('info', String(text));
+}
+
+async function toggleF2B() {
+  const cur = document.getElementById('sec-f2b').textContent === 'On';
+  const r = await GoPilot.api('POST', `/api/servers/${sid}/security/fail2ban`, { enabled: !cur });
+  if (r.ok) { GoPilot.toast('success', 'Fail2ban updated'); load(); }
+  else GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'Fail2ban change failed');
+}
+
+async function toggleAuto() {
+  const cur = document.getElementById('sec-auto').textContent === 'On';
+  const r = await GoPilot.api('POST', `/api/servers/${sid}/security/auto-updates`, { enabled: !cur });
+  if (r.ok) { GoPilot.toast('success', 'Auto-updates updated'); load(); }
+  else GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'Change failed');
+}
+
+async function portAction(action) {
+  const port = parseInt(document.getElementById('port-num').value, 10);
+  const proto = document.getElementById('port-proto').value;
+  if (!port) { GoPilot.toast('error', 'Enter a port'); return; }
+  const r = await GoPilot.api('POST', `/api/servers/${sid}/security/port`, { port, protocol: proto, action });
+  if (r.ok) { GoPilot.toast('success', `Port ${port} ${action}ed`); load(); }
+  else GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'Port change failed');
+}
+
+// --- SSH port: apply, then confirm-or-auto-revert ---
+async function changeSSHPort() {
+  const newPort = parseInt(document.getElementById('ssh-port').value, 10);
+  if (!newPort || newPort < 1 || newPort > 65535) { GoPilot.toast('error', 'Enter a valid port (1-65535)'); return; }
+  await GoPilot.confirm(
+    `Change SSH port to ${newPort}? The change auto-rolls back after 5 minutes unless you confirm. Test SSH on the new port before confirming.`,
+    async function () {
+      const r = await GoPilot.api('POST', `/api/servers/${sid}/security/ssh-port`, { new_port: newPort });
+      if (r.ok) {
+        pendingChange = { kind: 'ssh-port', port: newPort };
+        document.querySelector('#rollback-banner [data-action="confirm-pending-change"]').classList.remove('hidden');
+        showPendingBanner(
+          'Change applied. Verify SSH access on the new port, then press Confirm within 5 minutes or it auto-reverts.',
+          (r.data && r.data.rollback_at) ? String(r.data.rollback_at) : ''
+        );
+        GoPilot.toast('warning', 'SSH port changed. Auto-reverts in 5 min unless you confirm.');
+        load();
+      } else GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'SSH port change failed');
+    },
+    { title: 'Change SSH port', danger: true, okLabel: 'Change port' }
+  );
+}
+
+// --- Root password login: same apply + confirm flow ---
+async function applyRootLogin() {
+  const enabled = document.getElementById('root-login-select').value === 'true';
+  await GoPilot.confirm(
+    `${enabled ? 'Enable' : 'Disable'} root password login? (Key-based login still works.) The change auto-rolls back after 5 minutes unless you confirm.`,
+    async function () {
+      const r = await GoPilot.api('POST', `/api/servers/${sid}/security/root-password-login`, { enabled: enabled });
+      if (r.ok) {
+        pendingChange = { kind: 'root-login', enabled: enabled };
+        document.querySelector('#rollback-banner [data-action="confirm-pending-change"]').classList.remove('hidden');
+        showPendingBanner(
+          'Change applied. Verify SSH (key) access still works, then press Confirm within 5 minutes or it auto-reverts.',
+          (r.data && r.data.rollback_at) ? String(r.data.rollback_at) : ''
+        );
+        GoPilot.toast('warning', 'Root password login change applied. Auto-reverts in 5 min unless you confirm.');
+        load();
+      } else GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'Change failed');
+    },
+    { title: 'Root password login', danger: true, okLabel: enabled ? 'Enable' : 'Disable' }
+  );
+}
+
+// Confirm: re-send the same change with confirm:"YES" — the agent then
+// cancels its auto-revert and the change becomes permanent.
+async function confirmPendingChange() {
+  if (!pendingChange) { GoPilot.toast('warn', 'No known pending change to confirm — use Cancel pending revert instead.'); return; }
+  let r;
+  if (pendingChange.kind === 'ssh-port') {
+    r = await GoPilot.api('POST', `/api/servers/${sid}/security/ssh-port`, { new_port: pendingChange.port, confirm: 'YES' });
+  } else if (pendingChange.kind === 'root-login') {
+    r = await GoPilot.api('POST', `/api/servers/${sid}/security/root-password-login`, { enabled: pendingChange.enabled, confirm: 'YES' });
+  } else {
+    return;
+  }
+  if (r.ok) {
+    GoPilot.toast('success', 'Change confirmed — the auto-revert was cancelled.');
+    hidePendingBanner();
+    load();
+  } else GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'Confirm failed');
+}
+
+// POST /security/rollback/cancel tells the AGENT to drop its pending
+// auto-revert marker — i.e. it KEEPS the change. It does not revert.
+async function cancelRollback() {
+  const r = await GoPilot.api('POST', `/api/servers/${sid}/security/rollback/cancel`);
+  if (r.ok) {
+    GoPilot.toast('success', 'Pending revert cancelled — the change is now permanent.');
+    hidePendingBanner();
+    load();
+  } else GoPilot.toast('error', (r.data && r.data.error && r.data.error.message) || 'Cancel failed');
+}
+
+GoPilot.actions['toggle-ufw'] = function () { toggleUFW(); };
+GoPilot.actions['preview-ufw'] = function () { previewUFW(); };
+GoPilot.actions['toggle-f2b'] = function () { toggleF2B(); };
+GoPilot.actions['toggle-auto'] = function () { toggleAuto(); };
+GoPilot.actions['open-port'] = function () { portAction('open'); };
+GoPilot.actions['close-port'] = function () { portAction('close'); };
+GoPilot.actions['change-ssh-port'] = function () { changeSSHPort(); };
+GoPilot.actions['apply-root-login'] = function () { applyRootLogin(); };
+GoPilot.actions['confirm-pending-change'] = function () { confirmPendingChange(); };
+GoPilot.actions['cancel-rollback'] = function () { cancelRollback(); };
+GoPilot.actions['reload-security'] = function () { load(); };
+
+load();
+</script>
+{{end}}

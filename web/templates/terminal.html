@@ -1,0 +1,207 @@
+{{define "content"}}
+<div class="banner banner-error">Web terminal is Admin-only, OFF by default, fully audited, with a 30-minute hard cap and 5-minute idle timeout. Session recording is ON by default. A fresh 2FA code is required for every session.</div>
+<div class="card">
+  <div class="card-header">
+    <div class="card-title">Terminal State</div>
+    <div id="term-state"></div>
+  </div>
+  <div class="mb-4 flex gap-2 items-center">
+    <button type="button" class="btn btn-primary" id="enable-btn" data-action="toggle-terminal">Enable Terminal</button>
+    <button type="button" class="btn btn-success hidden" id="start-btn" data-action="start-session">Start Session (2FA required)</button>
+    <button type="button" class="btn btn-danger hidden" id="end-btn" data-action="end-session">End Session</button>
+    <span id="term-status" class="text-muted text-sm" role="status" aria-live="polite">disconnected</span>
+    <span id="term-timer" class="text-muted text-sm"></span>
+  </div>
+</div>
+<div class="card">
+  <div class="card-title">Terminal</div>
+  <div id="terminal-container" role="application" aria-label="Web terminal"></div>
+</div>
+<script nonce="{{.Nonce}}" src="/static/js/xterm.min.js?v={{.BuildVersion}}"
+        integrity="sha384-M169f14mRZOXm3hD/v2Ti0ThIT/RnAQagXA9nlE15yHAtrW19gdePJh/HaTzUOe/"
+        crossorigin="anonymous"></script>
+<script nonce="{{.Nonce}}">
+// Real PTY terminal client (G16). Flow:
+//   1. Start session -> prompt for a TOTP code (GoPilot.prompt modal, F28),
+//   2. POST /api/terminal/session {server_id, totp_code} -> one-time ticket,
+//   3. open wss://host/ws/terminal/<id>?ticket=...,
+//   4. keystrokes  -> {"type":"input","data":"<base64>"}  -> Agent PTY stdin,
+//      PTY output  -> {"type":"output","data":"<base64>"} -> term.write,
+//      resizes     -> {"type":"resize","rows":N,"cols":M}.
+// All dynamic server data is rendered via GoPilot.esc or textContent only.
+const sid = '{{.ServerID}}';
+const HARD_CAP_MIN = 30; // must match the server-side 30-minute hard cap
+let term = null;
+let ws = null;
+let timerInterval = null;
+let sessionStart = null;
+
+// --- base64 helpers (UTF-8 safe: TextEncoder before btoa) ---
+function b64encode(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = '';
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+function b64decode(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes; // xterm.write accepts Uint8Array
+}
+
+function setStatus(text) {
+  document.getElementById('term-status').textContent = text;
+}
+
+function refreshButtons() {
+  const enabled = ws && ws.readyState === WebSocket.OPEN;
+  document.getElementById('end-btn').classList.toggle('hidden', !enabled);
+  document.getElementById('start-btn').classList.toggle(
+    'hidden', enabled || !document.getElementById('start-btn').dataset.enabled);
+}
+
+async function loadState() {
+  const r = await GoPilot.api('GET', '/api/terminal/state');
+  const st = r.data || {};
+  document.getElementById('term-state').innerHTML =
+    'Enabled: <strong>' + GoPilot.esc(st.enabled) + '</strong> | Active sessions: ' + GoPilot.esc(st.active_sessions);
+  const enableBtn = document.getElementById('enable-btn');
+  enableBtn.textContent = st.enabled ? 'Disable Terminal' : 'Enable Terminal';
+  const startBtn = document.getElementById('start-btn');
+  startBtn.dataset.enabled = st.enabled ? '1' : '';
+  refreshButtons();
+}
+
+async function toggleTerminal() {
+  const enableBtn = document.getElementById('enable-btn');
+  const enabled = enableBtn.textContent.startsWith('Enable');
+  await GoPilot.api('POST', '/api/terminal/' + (enabled ? 'enable' : 'disable'));
+  loadState();
+}
+
+function stopTimer() {
+  if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
+  document.getElementById('term-timer').textContent = '';
+}
+
+function startTimer() {
+  stopTimer();
+  sessionStart = Date.now();
+  timerInterval = setInterval(function () {
+    const sec = Math.floor((Date.now() - sessionStart) / 1000);
+    const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+    const ss = String(sec % 60).padStart(2, '0');
+    document.getElementById('term-timer').textContent = mm + ':' + ss + ' / ' + HARD_CAP_MIN + ':00';
+  }, 1000);
+}
+
+function teardown(label) {
+  stopTimer();
+  setStatus(label);
+  refreshButtons();
+}
+
+// F28 fix: styled modal prompt for the 2FA code instead of native prompt().
+// The code is verified server-side; when the admin has 2FA disabled the
+// server skips the TOTP check but still issues the ticket (documented in the
+// handler) — the prompt stays for consistency.
+async function startSession() {
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+    GoPilot.toast('error', 'A terminal session is already active in this tab.');
+    return;
+  }
+  const code = await GoPilot.prompt('Enter your 2FA code to start a terminal session:', '', {
+    inputmode: 'numeric', title: '2FA required'
+  });
+  if (!code) return;
+
+  if (!term) {
+    term = new Terminal({
+      theme: { background: '#000000', foreground: '#00ff66' },
+      cursorBlink: true, fontSize: 14, rows: 30, cols: 100,
+    });
+    term.open(document.getElementById('terminal-container'));
+    term.onData(function (data) {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'input', data: b64encode(data) }));
+      }
+    });
+    term.onResize(function (sz) {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'resize', rows: sz.rows, cols: sz.cols }));
+      }
+    });
+  }
+  term.reset();
+  term.writeln('Requesting session (2FA re-auth)...');
+  setStatus('authenticating');
+
+  const r = await GoPilot.api('POST', '/api/terminal/session', {
+    server_id: parseInt(sid, 10), totp_code: code,
+  });
+  if (!r.ok || !r.data || !r.data.ticket) {
+    const msg = (r.data && r.data.error && r.data.error.message) || ('request failed (HTTP ' + r.status + ')');
+    term.writeln('Session request failed: ' + msg);
+    GoPilot.toast('error', 'Terminal session request failed: ' + msg);
+    teardown('authentication failed');
+    return;
+  }
+
+  const proto = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
+  const url = proto + window.location.host + '/ws/terminal/' + encodeURIComponent(sid) +
+    '?ticket=' + encodeURIComponent(r.data.ticket);
+  term.writeln('Connecting...');
+  setStatus('connecting');
+  ws = new WebSocket(url);
+
+  ws.onopen = function () {
+    setStatus('connected');
+    term.writeln('Connected. Starting shell...');
+    startTimer();
+    refreshButtons();
+    // Match the Agent PTY to this terminal's size (the PTY starts at 80x24).
+    ws.send(JSON.stringify({ type: 'resize', rows: term.rows, cols: term.cols }));
+  };
+
+  ws.onmessage = function (ev) {
+    let msg = null;
+    try { msg = JSON.parse(ev.data); } catch (e) { return; }
+    if (msg.type === 'output' && typeof msg.data === 'string') {
+      term.write(b64decode(msg.data));
+    } else if (msg.type === 'started') {
+      term.reset();
+    } else if (msg.type === 'exit') {
+      term.writeln('\r\n\u001b[33m[session ended]\u001b[0m');
+      ws.close();
+    } else if (msg.type === 'error') {
+      const m = typeof msg.message === 'string' ? msg.message : 'terminal error';
+      term.writeln('\r\n\u001b[31m' + m + '\u001b[0m');
+      GoPilot.toast('error', 'Terminal: ' + m);
+    }
+    // "pong" responses are ignored.
+  };
+
+  ws.onerror = function () {
+    GoPilot.toast('error', 'Terminal WebSocket error.');
+  };
+
+  ws.onclose = function () {
+    teardown('disconnected');
+  };
+}
+
+function endSession() {
+  if (ws) {
+    try { ws.close(); } catch (e) { /* already closed */ }
+  }
+  teardown('disconnected');
+}
+
+GoPilot.actions['toggle-terminal'] = function () { toggleTerminal(); };
+GoPilot.actions['start-session'] = function () { startSession(); };
+GoPilot.actions['end-session'] = function () { endSession(); };
+
+loadState();
+</script>
+{{end}}

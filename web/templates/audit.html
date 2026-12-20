@@ -1,0 +1,47 @@
+{{define "content"}}
+<div class="card">
+  <div class="card-header">
+    <div class="card-title">Audit Journal</div>
+    <div class="flex items-center gap-2">
+      <button type="button" class="btn btn-sm btn-secondary" data-action="export-csv" aria-label="Export the audit log table as CSV">Export CSV</button>
+      <button type="button" class="btn btn-sm btn-secondary" data-action="reload-audit">Refresh</button>
+    </div>
+  </div>
+  <p class="text-muted text-sm mb-4">Append-only, hash-chained audit log. Each entry's HMAC includes the previous entry's hash, so any tampering breaks the chain.</p>
+  <div class="table-scroll">
+    <table id="audit-table">
+      <thead><tr><th>Seq</th><th>When</th><th>Who</th><th>What</th><th>Server</th><th>Source IP</th><th>Result</th></tr></thead>
+      <tbody id="audit-list">
+        <tr><td colspan="7"><div class="skeleton"></div></td><td><div class="skeleton"></div></td><td><div class="skeleton"></div></td><td><div class="skeleton"></div></td><td><div class="skeleton"></div></td><td><div class="skeleton"></div></td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+<script nonce="{{.Nonce}}">
+async function load() {
+  const r = await GoPilot.api('GET', '/api/audit');
+  const tb = document.getElementById('audit-list');
+  if (!r.ok || !r.data || !r.data.length) {
+    tb.innerHTML = '<tr><td colspan="7"><div class="empty-state"><div class="empty-icon"><svg viewBox="0 0 24 24" width="32" height="32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M6 2h9l5 5v15H6z"/><path d="M15 2v5h5M9 12h6M9 16h6"/></svg></div><div class="empty-title">No audit entries</div><div class="empty-body">Security-relevant events (logins, deploys, security changes) will appear here as they happen.</div></div></td></tr>';
+    return;
+  }
+  // F13 fix: escape all dynamic fields.
+  tb.innerHTML = r.data.map(e => `<tr>
+    <td>${GoPilot.esc(e.seq)}</td>
+    <td class="text-sm">${GoPilot.timeAgo(e.when)}</td>
+    <td>${GoPilot.esc(e.who)}</td>
+    <td>${GoPilot.esc(e.what)}</td>
+    <td>${GoPilot.esc(e.server_id || '-')}</td>
+    <td class="mono text-sm">${GoPilot.esc(e.source_ip || '-')}</td>
+    <td><span class="badge badge-${e.result==='success'?'success':e.result==='failure'?'warning':'danger'}">${GoPilot.esc(e.result)}</span></td>
+  </tr>`).join('');
+}
+GoPilot.actions['reload-audit'] = function () { load(); };
+// CSV export: reads the rendered #audit-table DOM and downloads
+// audit-YYYYMMDD.csv (RFC 4180 escaping in GoPilot.exportTableCSV).
+GoPilot.actions['export-csv'] = function () {
+  GoPilot.exportTableCSV('audit-table', 'audit');
+};
+load();
+</script>
+{{end}}

@@ -1,0 +1,168 @@
+{{define "content"}}
+<section class="card">
+  <div class="card-header">
+    <div class="card-title">Users</div>
+    <button type="button" class="btn btn-sm btn-primary" id="btn-create-user">+ Create User</button>
+  </div>
+  <div class="card-body">
+    <table class="table" id="users-table">
+      <thead>
+        <tr>
+          <th>ID</th><th>Username</th><th>Role</th><th>2FA</th><th>Last login</th><th>Created</th><th></th>
+        </tr>
+      </thead>
+      <tbody id="users-tbody"><tr><td colspan="7" class="text-muted">Loading…</td></tr></tbody>
+    </table>
+  </div>
+</section>
+
+<form id="create-user-form" class="modal-overlay" hidden>
+  <div class="modal">
+    <div class="modal-header">
+      <div class="modal-title">Create User</div>
+      <button type="button" class="modal-close" data-modal-close>&times;</button>
+    </div>
+    <div class="modal-body">
+      <label><span>Username</span><input type="text" name="username" required></label>
+      <label><span>Password (min 8 chars)</span><input type="password" name="password" required minlength="8"></label>
+      <label><span>Role</span>
+        <select name="role">
+          <option value="viewer">viewer</option>
+          <option value="developer">developer</option>
+          <option value="admin">admin</option>
+        </select>
+      </label>
+    </div>
+    <div class="modal-footer">
+      <button type="submit" class="btn btn-primary">Create</button>
+      <button type="button" class="btn btn-secondary" data-modal-close>Cancel</button>
+    </div>
+  </div>
+</form>
+
+<form id="role-form" class="modal-overlay" hidden>
+  <div class="modal">
+    <div class="modal-header">
+      <div class="modal-title">Change Role</div>
+      <button type="button" class="modal-close" data-modal-close>&times;</button>
+    </div>
+    <div class="modal-body">
+      <p>Change role for <strong id="role-username"></strong>:</p>
+      <label><span>Role</span>
+        <select name="role">
+          <option value="viewer">viewer</option>
+          <option value="developer">developer</option>
+          <option value="admin">admin</option>
+        </select>
+      </label>
+    </div>
+    <div class="modal-footer">
+      <button type="submit" class="btn btn-primary">Save</button>
+      <button type="button" class="btn btn-secondary" data-modal-close>Cancel</button>
+    </div>
+  </div>
+</form>
+
+<script nonce="{{.Nonce}}">
+(function () {
+  'use strict';
+  var api = window.GoPilot.api;
+  var esc = window.GoPilot.esc;
+  var toast = window.GoPilot.toast;
+  var tbody = document.getElementById('users-tbody');
+  var createForm = document.getElementById('create-user-form');
+  var roleForm = document.getElementById('role-form');
+  var currentUser = (document.querySelector('.user-menu strong') || {}).textContent || '';
+
+  function fmtTime(s) {
+    if (!s) return '—';
+    try { return new Date(s).toLocaleString(); } catch (e) { return esc(s); }
+  }
+
+  async function loadUsers() {
+    var r = await api('GET', '/api/users');
+    if (!r.ok) { tbody.innerHTML = '<tr><td colspan="7" class="text-muted">Failed to load.</td></tr>'; return; }
+    var users = r.data || [];
+    if (!users.length) {
+      tbody.innerHTML = '<tr><td colspan="7" class="text-muted">No users.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = users.map(function (u) {
+      var isSelf = u.username === currentUser;
+      return '<tr>' +
+        '<td>' + u.id + '</td>' +
+        '<td>' + esc(u.username) + (isSelf ? ' <span class="text-muted">(you)</span>' : '') + '</td>' +
+        '<td>' + esc(u.role) + '</td>' +
+        '<td>' + (u.totp_enabled ? '✓' : '—') + '</td>' +
+        '<td>' + fmtTime(u.last_login_at) + '</td>' +
+        '<td>' + fmtTime(u.created_at) + '</td>' +
+        '<td class="actions">' +
+          '<button type="button" class="btn btn-sm btn-secondary" data-role="' + u.id + '" data-username="' + esc(u.username) + '">Role</button>' +
+          '<button type="button" class="btn btn-sm btn-secondary" data-reset="' + u.id + '"' + (isSelf ? ' disabled' : '') + '>Reset PW</button>' +
+          '<button type="button" class="btn btn-sm btn-secondary" data-revoke="' + u.id + '">Revoke Sessions</button>' +
+          '<button type="button" class="btn btn-sm btn-danger" data-delete="' + u.id + '"' + (isSelf ? ' disabled' : '') + '>Delete</button>' +
+        '</td>' +
+        '</tr>';
+    }).join('');
+  }
+
+  document.getElementById('btn-create-user').addEventListener('click', function () {
+    createForm.hidden = false; createForm.classList.add('open');
+  });
+  createForm.addEventListener('submit', async function (e) {
+    e.preventDefault();
+    var r = await api('POST', '/api/users', {
+      username: this.username.value,
+      password: this.password.value,
+      role: this.role.value
+    });
+    if (r.ok) { toast('success', 'User created'); createForm.hidden = false; createForm.classList.remove('open'); this.reset(); loadUsers(); }
+    else { toast('error', r.data?.error?.message || 'create failed'); }
+  });
+
+  tbody.addEventListener('click', async function (e) {
+    var roleBtn = e.target.closest('[data-role]');
+    var resetBtn = e.target.closest('[data-reset]');
+    var revokeBtn = e.target.closest('[data-revoke]');
+    var delBtn = e.target.closest('[data-delete]');
+    if (roleBtn) {
+      roleForm.hidden = false; roleForm.classList.add('open');
+      roleForm.dataset.userId = roleBtn.getAttribute('data-role');
+      document.getElementById('role-username').textContent = roleBtn.getAttribute('data-username');
+    } else if (resetBtn) {
+      if (!confirm('Reset this user\'s password to a random temp?')) return;
+      var r1 = await api('POST', '/api/users/' + resetBtn.getAttribute('data-reset') + '/reset-password');
+      if (r1.ok) { alert('Temporary password (show once):\n\n' + r1.data.temporary_password); }
+      else { toast('error', r1.data?.error?.message || 'reset failed'); }
+    } else if (revokeBtn) {
+      if (!confirm('Revoke ALL refresh tokens for this user? They will be logged out everywhere.')) return;
+      var r2 = await api('POST', '/api/users/' + revokeBtn.getAttribute('data-revoke') + '/revoke-sessions');
+      if (r2.ok) { toast('success', 'Sessions revoked'); }
+      else { toast('error', r2.data?.error?.message || 'revoke failed'); }
+    } else if (delBtn) {
+      if (!confirm('Delete this user? This is permanent.')) return;
+      var r3 = await api('DELETE', '/api/users/' + delBtn.getAttribute('data-delete'));
+      if (r3.ok) { toast('success', 'User deleted'); loadUsers(); }
+      else { toast('error', r3.data?.error?.message || 'delete failed'); }
+    }
+  });
+  roleForm.addEventListener('submit', async function (e) {
+    e.preventDefault();
+    var id = this.dataset.userId;
+    var r = await api('PUT', '/api/users/' + id + '/role', { role: this.role.value });
+    if (r.ok) { toast('success', 'Role updated'); roleForm.hidden = true; roleForm.classList.remove('open'); loadUsers(); }
+    else { toast('error', r.data?.error?.message || 'role update failed'); }
+  });
+
+  document.querySelectorAll('[data-modal-close]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var m = b.closest('.modal-overlay');
+      if (m) { m.hidden = true; m.classList.remove('open'); }
+    });
+  });
+
+  loadUsers();
+})();
+</script>
+
+{{end}}

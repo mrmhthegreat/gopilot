@@ -1,0 +1,149 @@
+{{define "content"}}
+<section class="card">
+  <div class="card-header">
+    <div class="card-title">API Tokens</div>
+    <button type="button" class="btn btn-sm btn-primary" id="btn-create-token">+ Create Token</button>
+  </div>
+  <div class="card-body">
+    <p class="text-muted">Tokens are SHA-256 hashed at rest. The plaintext is shown <strong>once</strong> at creation — copy it immediately.</p>
+    <table class="table" id="tokens-table">
+      <thead>
+        <tr><th>Name</th><th>Scopes</th><th>Read-only</th><th>Last used</th><th>Expires</th><th>Created</th><th></th></tr>
+      </thead>
+      <tbody id="tokens-tbody"><tr><td colspan="7" class="text-muted">Loading…</td></tr></tbody>
+    </table>
+  </div>
+</section>
+
+<form id="create-token-form" class="modal-overlay" hidden>
+  <div class="modal">
+    <div class="modal-header">
+      <div class="modal-title">Create API Token</div>
+      <button type="button" class="modal-close" data-modal-close>&times;</button>
+    </div>
+    <div class="modal-body">
+      <label>
+        <span>Name</span>
+        <input type="text" name="name" required placeholder="CI deploy token">
+      </label>
+      <label>
+        <span>Scopes (comma-separated)</span>
+        <input type="text" name="scopes" placeholder="servers:read, deploy:write">
+      </label>
+      <label class="checkbox-row">
+        <input type="checkbox" name="read_only">
+        <span>Read-only (blocks state-changing actions)</span>
+      </label>
+      <label>
+        <span>Expires (days, 0 = never)</span>
+        <input type="number" name="expires_in_days" value="0" min="0">
+      </label>
+    </div>
+    <div class="modal-footer">
+      <button type="submit" class="btn btn-primary">Create</button>
+      <button type="button" class="btn btn-secondary" data-modal-close>Cancel</button>
+    </div>
+  </div>
+</form>
+
+<div id="token-reveal" class="modal-overlay" hidden>
+  <div class="modal">
+    <div class="modal-header">
+      <div class="modal-title">Token Created</div>
+    </div>
+    <div class="modal-body">
+      <p>Copy this token now. It will not be shown again.</p>
+      <pre id="token-plaintext"></pre>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn btn-primary" data-modal-close>Done</button>
+    </div>
+  </div>
+</div>
+
+<script nonce="{{.Nonce}}">
+(function () {
+  'use strict';
+  var api = window.GoPilot.api;
+  var esc = window.GoPilot.esc;
+  var toast = window.GoPilot.toast;
+  var tbody = document.getElementById('tokens-tbody');
+  var createForm = document.getElementById('create-token-form');
+  var reveal = document.getElementById('token-reveal');
+
+  function fmtTime(s) {
+    if (!s) return '—';
+    try { return new Date(s).toLocaleString(); } catch (e) { return esc(s); }
+  }
+
+  async function loadTokens() {
+    var r = await api('GET', '/api/tokens');
+    if (!r.ok) { tbody.innerHTML = '<tr><td colspan="7" class="text-muted">Failed to load.</td></tr>'; return; }
+    var tokens = r.data || [];
+    if (!tokens.length) {
+      tbody.innerHTML = '<tr><td colspan="7" class="text-muted">No tokens yet. Click "Create Token".</td></tr>';
+      return;
+    }
+    tbody.innerHTML = tokens.map(function (t) {
+      var scopes = (t.scopes || []).map(esc).join(', ');
+      return '<tr>' +
+        '<td>' + esc(t.name) + '</td>' +
+        '<td>' + scopes + '</td>' +
+        '<td>' + (t.read_only ? 'yes' : 'no') + '</td>' +
+        '<td>' + fmtTime(t.last_used_at) + '</td>' +
+        '<td>' + fmtTime(t.expires_at) + '</td>' +
+        '<td>' + fmtTime(t.created_at) + '</td>' +
+        '<td><button type="button" class="btn btn-sm btn-danger" data-revoke="' + t.id + '">Revoke</button></td>' +
+        '</tr>';
+    }).join('');
+  }
+
+  document.getElementById('btn-create-token').addEventListener('click', function () {
+    createForm.hidden = false;
+    createForm.classList.add('open');
+  });
+  createForm.addEventListener('submit', async function (e) {
+    e.preventDefault();
+    var scopesRaw = this.scopes.value.trim();
+    var scopes = scopesRaw ? scopesRaw.split(',').map(function (s) { return s.trim(); }).filter(Boolean) : [];
+    var r = await api('POST', '/api/tokens', {
+      name: this.name.value,
+      scopes: scopes,
+      read_only: this.read_only.checked,
+      expires_in_days: parseInt(this.expires_in_days.value || '0', 10)
+    });
+    if (r.ok) {
+      document.getElementById('token-plaintext').textContent = r.data.token;
+      reveal.hidden = false;
+      reveal.classList.add('open');
+      createForm.hidden = true;
+      createForm.classList.remove('open');
+      this.reset();
+      loadTokens();
+    } else {
+      toast('error', r.data?.error?.message || 'create failed');
+    }
+  });
+  tbody.addEventListener('click', async function (e) {
+    var btn = e.target.closest('[data-revoke]');
+    if (!btn) return;
+    if (!confirm('Revoke this token? This cannot be undone.')) return;
+    var id = btn.getAttribute('data-revoke');
+    var r = await api('DELETE', '/api/tokens/' + id);
+    if (r.ok) { toast('success', 'Token revoked'); loadTokens(); }
+    else { toast('error', r.data?.error?.message || 'revoke failed'); }
+  });
+
+  // Modal close handlers.
+  document.querySelectorAll('[data-modal-close]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var m = b.closest('.modal-overlay');
+      if (m) { m.hidden = true; m.classList.remove('open'); }
+    });
+  });
+
+  loadTokens();
+})();
+</script>
+
+{{end}}
