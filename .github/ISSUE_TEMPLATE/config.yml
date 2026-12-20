@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Report a security vulnerability
-    url: https://github.com/mhmhthegreat/gopilot/security/advisories/new
+    url: https://github.com/mrmhthegreat/gopilot/security/advisories/new
     about: Please do not open a public issue for security problems. Report them privately.
   - name: Read the documentation
-    url: https://mhmhthegreat.github.io/gopilot/
+    url: https://mrmhthegreat.github.io/gopilot/
     about: Installation, deployment and architecture guides.

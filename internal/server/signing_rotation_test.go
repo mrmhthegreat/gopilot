@@ -28,11 +28,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mhmhthegreat/gopilot/internal/agent"
-	"github.com/mhmhthegreat/gopilot/internal/agenthub"
-	"github.com/mhmhthegreat/gopilot/internal/auth"
-	"github.com/mhmhthegreat/gopilot/internal/proto"
-	"github.com/mhmhthegreat/gopilot/internal/signing"
+	"github.com/mrmhthegreat/gopilot/internal/agent"
+	"github.com/mrmhthegreat/gopilot/internal/agenthub"
+	"github.com/mrmhthegreat/gopilot/internal/auth"
+	"github.com/mrmhthegreat/gopilot/internal/proto"
+	"github.com/mrmhthegreat/gopilot/internal/signing"
 )
 
 // rotationTestHarness wires a hub with one active key (persisted in the

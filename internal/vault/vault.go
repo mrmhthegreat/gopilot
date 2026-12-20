@@ -1,6 +1,6 @@
 // Package vault implements envelope encryption for GoPilot secrets.
 //
-// Design (see docs/ARCHITECTURE.md section 6):
+// Design (see docs/ARCHITECTURE.md):
 //
 //	passphrase (or GOPILOT_VAULT_KEY or KMS)
 //	    |
@@ -38,7 +38,7 @@ import (
 	"golang.org/x/crypto/argon2"
 )
 
-// Argon2id parameters (documented in docs/ARCHITECTURE.md section 4.2).
+// Argon2id parameters (documented in docs/ARCHITECTURE.md).
 // 64 MB memory, 3 iterations, 4 threads. These are the same parameters used
 // for password hashing.
 const (

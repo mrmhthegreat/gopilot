@@ -20,7 +20,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/mhmhthegreat/gopilot/internal/proto"
+	"github.com/mrmhthegreat/gopilot/internal/proto"
 )
 
 // WSHandler is the /agent WebSocket handler.
@@ -99,11 +99,14 @@ func (h *WSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.log.Error("agent register", "server", serverUUID, "err", err)
 		return
 	}
-	defer h.hub.Unregister(serverUUID)
+	defer h.hub.unregisterConn(serverUUID, conn)
 
 	// Writer goroutine: sends outbound Commands and periodic pings. All
 	// writes carry a 10s deadline so a stuck peer can't hold the goroutine.
 	go func() {
+		// Closing the socket ends the read loop below, so a replaced,
+		// revoked or write-stuck connection goes away immediately.
+		defer ws.Close()
 		pingTicker := time.NewTicker(wsPingPeriod)
 		defer pingTicker.Stop()
 		for {

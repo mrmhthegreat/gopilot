@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mhmhthegreat/gopilot/internal/auth"
-	"github.com/mhmhthegreat/gopilot/internal/vault"
-	"github.com/mhmhthegreat/gopilot/web"
+	"github.com/mrmhthegreat/gopilot/internal/auth"
+	"github.com/mrmhthegreat/gopilot/internal/vault"
+	"github.com/mrmhthegreat/gopilot/web"
 	_ "modernc.org/sqlite"
 )
 

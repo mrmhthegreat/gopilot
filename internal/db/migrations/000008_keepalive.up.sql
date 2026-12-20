@@ -1,6 +1,6 @@
 -- 000008_keepalive.up.sql
 -- Keep-alive check settings (M8).
--- See docs/DATA_MODEL.md section 2.27.
+-- See internal/db/migrations
 
 CREATE TABLE keepalive_settings (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,

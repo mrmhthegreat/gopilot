@@ -1,6 +1,6 @@
 // Package ssh implements the SSH bootstrap for adding existing servers.
 //
-// Design (see docs/ARCHITECTURE.md section 5 and docs/THREAT_MODEL.md R4, R12):
+// Design (see docs/ARCHITECTURE.md and docs/THREAT_MODEL.md R4, R12):
 //   - Connect via SSH using a key (preferred) or password (initial only).
 //   - Verify the host key with TOFU (trust on first use): on the FIRST
 //     connection the fingerprint is surfaced to the operator (HTTP 409 +
@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -37,7 +38,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/mhmhthegreat/gopilot/internal/server/hosts"
+	"github.com/mrmhthegreat/gopilot/internal/server/hosts"
 )
 
 // dialTimeout is the TCP + SSH handshake timeout.
@@ -53,9 +54,6 @@ const (
 	// a possibly slow link. Generous, but finite.
 	defaultUploadTimeout = 10 * time.Minute
 )
-
-// enrollmentTokenTTL is how long the generated enrollment token is valid.
-const enrollmentTokenTTL = 15 * time.Minute
 
 // enrollmentTokenBytes is the entropy of a generated enrollment token.
 const enrollmentTokenBytes = 32
@@ -168,6 +166,12 @@ func (b *Bootstrapper) Bootstrap(p hosts.SSHBootstrapParams) (*hosts.SSHBootstra
 		user = "root"
 	}
 	hostAddr := net.JoinHostPort(p.IP, strconv.Itoa(port))
+
+	// A remote Agent told to connect to "localhost" would install fine and
+	// then never come online.
+	if isLoopbackURL(b.MasterURL) && !isLoopbackHost(p.IP) {
+		return nil, fmt.Errorf("the Master's address for Agents is %s, which %s cannot reach: set GOPILOT_MASTER_PUBLIC_URL (for example https://<this-host>:8444) and restart the Master", b.MasterURL, p.IP)
+	}
 
 	// --- auth method ---
 	var authMethod ssh.AuthMethod
@@ -535,6 +539,19 @@ func appendKnownHost(path, host string, key ssh.PublicKey) error {
 		return err
 	}
 	return nil
+}
+
+func isLoopbackURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && isLoopbackHost(u.Hostname())
+}
+
+func isLoopbackHost(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // constantTimeEqual compares two base64 strings without leaking length/

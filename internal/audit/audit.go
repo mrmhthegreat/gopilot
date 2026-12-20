@@ -1,6 +1,6 @@
 // Package audit implements an append-only, hash-chained audit journal.
 //
-// Design (see docs/ARCHITECTURE.md section 6 and docs/THREAT_MODEL.md
+// Design (see docs/ARCHITECTURE.md and docs/THREAT_MODEL.md
 // section 9):
 //
 // Each entry holds the HMAC-SHA256 of the previous entry's hash, so

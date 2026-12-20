@@ -1,7 +1,7 @@
 // Package agenthub manages live Agent connections on the Master and routes
 // commands to the correct Agent over the mTLS WebSocket.
 //
-// Design (see docs/ARCHITECTURE.md section 2.1, 3.2):
+// Design (see docs/ARCHITECTURE.md):
 //   - Agents connect outbound to :8444/agent over WSS with a client cert.
 //   - The hub keeps a map of server-UUID -> *agentConn.
 //   - When the Master needs to send a command to a server, it calls
@@ -25,7 +25,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mhmhthegreat/gopilot/internal/proto"
+	"github.com/mrmhthegreat/gopilot/internal/proto"
 )
 
 // Hub holds all live Agent connections.
@@ -281,15 +281,42 @@ func (h *Hub) Register(serverUUID string) (*agentConn, error) {
 // pending Send callers with "agent disconnected", and marks the server
 // offline.
 func (h *Hub) Unregister(serverUUID string) {
+	h.mu.RLock()
+	c := h.conns[serverUUID]
+	h.mu.RUnlock()
+	h.unregisterConn(serverUUID, c)
+}
+
+// unregisterConn removes c, but only while it is still the current connection
+// for the server. When an agent reconnects before its old socket has timed
+// out, the old handler exits after the new connection is registered; removing
+// by UUID alone would drop the new, healthy connection.
+func (h *Hub) unregisterConn(serverUUID string, c *agentConn) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if c, ok := h.conns[serverUUID]; ok {
+	current, ok := h.conns[serverUUID]
+	if c != nil {
 		c.cancel()
 		c.failPending("agent disconnected")
+		if ok && current != c {
+			return // already replaced by a newer connection
+		}
 		delete(h.conns, serverUUID)
 	}
 	h.updateServerStatus(serverUUID, "offline", "agent disconnected")
 	h.log.Info("agent disconnected", "server", serverUUID)
+}
+
+// Disconnect closes the live connection of a server's Agent, if there is one.
+// Revoking a certificate or deleting a server must also end the session that
+// is already open, not only refuse the next one.
+func (h *Hub) Disconnect(serverUUID string) {
+	h.mu.RLock()
+	c, ok := h.conns[serverUUID]
+	h.mu.RUnlock()
+	if ok {
+		c.cancel() // the WebSocket writer closes the socket when ctx ends
+	}
 }
 
 // IsOnline returns whether an Agent for the given server is connected.

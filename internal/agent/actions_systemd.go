@@ -88,7 +88,7 @@ func (e *Executor) systemdWriteUnit(ctx context.Context, params map[string]any) 
 	case '+', '!', '@', '-', ':':
 		return nil, fmt.Errorf("invalid exec line %q (leading %q is a systemd Exec prefix: '+' would run the command as root with the sandbox disabled)", exec, string(exec[0]))
 	}
-	if c := exec[0]; c != '/' && !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') {
+	if c := exec[0]; c != '/' && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') {
 		return nil, fmt.Errorf("invalid exec line %q (must begin with an absolute path or a simple command name)", exec)
 	}
 	workdir := getString(params, "workdir")
@@ -106,7 +106,7 @@ func (e *Executor) systemdWriteUnit(ctx context.Context, params map[string]any) 
 	// env_file is optional; validate it when present.
 	envFile := getString(params, "env_file")
 	if envFile != "" {
-		if err := validatePath(envFile); err != nil {
+		if err := validateManagedPath(envFile); err != nil {
 			return nil, fmt.Errorf("env_file: %w", err)
 		}
 	}

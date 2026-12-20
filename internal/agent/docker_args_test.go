@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mhmhthegreat/gopilot/internal/docker"
+	"github.com/mrmhthegreat/gopilot/internal/docker"
 )
 
 func baseRunArgs() []string {

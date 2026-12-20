@@ -1,25 +1,6 @@
 # Operations
 
-Day-to-day administration of a running GoPilot Master: rotating the command-signing key, controlling who can see which server, and using API tokens.
-
-## Rotating the command-signing key
-
-Every command the Master sends to an Agent is signed with Ed25519. Agents verify the signature against a pinned Master public key (`GOPILOT_MASTER_PUBKEY` in the Agent's environment file) and against any keys they have learned through rotation.
-
-A global admin rotates the key without restarting any Agent:
-
-```bash
-curl -k -X POST https://localhost:8443/api/admin/signing-keys/rotate \
-  -H "Authorization: Bearer <session-or-JWT>"
-# {"key_id":"sk-1737...","pub_b64":"...","overlap_days":7,"agents_notified":N}
-```
-
-How it works:
-
-- The Master first sends a `key.rotate` command, **signed by the old key** that every connected Agent already trusts. It carries the new public key. Agents add it to their trusted set and save it to `<dataDir>/trusted-master-pubkeys`.
-- Only after that does the Master start signing new commands with the new key.
-- The previous key stays valid for a **7-day overlap window**, so an Agent that was offline during the rotation can still verify commands when it comes back.
-- Agents installed **after** a rotation receive the newest active key automatically: the SSH bootstrap writes the key and its id (`GOPILOT_MASTER_PUBKEY` and `GOPILOT_MASTER_KEY_ID`) into the new Agent's environment file. No command-line flags change.
+Day-to-day administration: access, API tokens, backups, scheduled jobs and keys.
 
 ## Who can see which server
 
@@ -29,7 +10,7 @@ How it works:
 
 | Role | Typical use |
 |---|---|
-| `viewer` | Read dashboards, status and lists. Cannot read file contents. |
+| `viewer` | See status, lists and charts. Cannot read file contents. |
 | `developer` | Deploy projects, read and edit files, run backups. |
 | `admin` | Everything on that server, including deleting resources. |
 
@@ -45,3 +26,56 @@ Create tokens under **Settings, API Tokens**. A token looks like `gp_tok_...` an
 ```bash
 curl -H "Authorization: Bearer gp_tok_..." https://master.example.com:8443/api/servers
 ```
+
+## Two-factor authentication
+
+Each user turns it on under **Security & Password**. An admin can require it for everyone under **Admin Settings, Security**: users without it can then only reach the page that sets it up.
+
+Save the recovery codes. Each one works once when the phone is lost.
+
+## Backups
+
+Create a job under **Backups** with the directory to save, for example `/var/www/myapp`, and a schedule.
+
+- Archives are stored on the same server in `/var/backups/gopilot`. **Copy them to another machine**: a backup on the same disk does not survive losing that disk.
+- They are encrypted with AES-256 by default. The key is in the Master's vault, so back up the Master too.
+- Only the newest archives are kept. The default is seven.
+- **Test restore** unpacks an archive into a temporary directory and reports the number of files. The live files are not touched. Do this once for every job.
+- **Restore** writes the files back to their original place, with their owners and permissions. Files that were added later are left alone.
+
+Only directories GoPilot manages can be backed up: `/var/www`, `/etc/nginx/sites-available`, `/etc/letsencrypt` and `/etc/gopilot`. Databases are not included yet. Use the database's own tools, such as `pg_dump`.
+
+## Back up the Master
+
+Stop the Master and copy its data directory (`~/.gopilot`, or `/var/lib/gopilot` as a service). Keep the vault passphrase or key in a different place. You need both to restore.
+
+## Scheduled jobs
+
+Under **Cron Jobs** you can run a backup, a deployment, a certificate renewal or a health check on a schedule. Shell commands are not possible by design.
+
+Schedules have five fields: minute, hour, day, month, weekday. **Times are in UTC.**
+
+| Schedule | Runs |
+|---|---|
+| `*/5 * * * *` | every five minutes |
+| `0 3 * * *` | every day at 03:00 |
+| `0 9 * * 1-5` | Monday to Friday at 09:00 |
+
+## Audit log
+
+Changes and logins are recorded under **Audit Log**. Each entry contains a hash of the one before it, so a changed or deleted entry can be detected. Admins can download the log as CSV or JSON. Export it regularly and keep the copies elsewhere.
+
+## Rotate the signing key
+
+The Master signs every command, and the Agents check the signature. To replace the key, log in with the [command line tool](CLI.md) as an admin and run:
+
+```bash
+curl -k -X POST https://<master>:8443/api/admin/signing-keys/rotate \
+  -H "Authorization: Bearer $(tail -n 1 ~/.gopilot/token)"
+```
+
+Connected Agents learn the new key at once. The old key stays valid for seven days so that Agents that were offline can catch up.
+
+## Cut off a server
+
+Revoke a server's Agent if you think the server was taken over. Its connection closes at once and it cannot connect again. Removing the server from GoPilot does the same.

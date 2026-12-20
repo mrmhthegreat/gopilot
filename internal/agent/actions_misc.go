@@ -13,7 +13,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -293,11 +292,6 @@ func (e *Executor) dbDrop(ctx context.Context, params map[string]any) (any, erro
 
 // --- Monitor ---
 
-// errMetricsRequiresLinux is returned by monitor.collect on non-Linux
-// platforms (see metrics_stub.go). Defined here, outside the build-tagged
-// files, so both builds see the same sentinel.
-var errMetricsRequiresLinux = errors.New("monitoring requires linux")
-
 // monitorCollect reads the real /proc (and statfs(2)) and returns the
 // machine's actual metrics. The collectors live in metrics_linux.go (Linux)
 // and metrics_stub.go (everything else, which fails loudly instead of
@@ -505,10 +499,7 @@ func (e *Executor) keepaliveRun(ctx context.Context, params map[string]any) (any
 	}
 
 	windows := 0
-	for {
-		if ctx.Err() != nil {
-			break
-		}
+	for ctx.Err() == nil {
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
 			break

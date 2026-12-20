@@ -1,6 +1,6 @@
 -- 000003_nginx_ssl.up.sql
 -- Nginx sites and SSL certificates (M3).
--- See docs/DATA_MODEL.md sections 2.12 and 2.13.
+-- See internal/db/migrations
 
 CREATE TABLE sites (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,

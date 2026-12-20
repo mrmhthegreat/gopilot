@@ -15,8 +15,8 @@ package agent
 //   - restore: the archive must live under /var/backups/gopilot/, require
 //     confirm == "YES", decrypt with the master-provided key when needed,
 //     decompress with the zstd CLI, and extract through a Go tar reader
-//     that rejects absolute names, "..", symlinks, devices, and any member
-//     whose restored location is outside the allowed bases (validatePath).
+//     that rejects absolute names, "..", devices, and any member whose
+//     restored location is outside the allowed bases.
 
 import (
 	"archive/tar"
@@ -156,6 +156,12 @@ func encryptArchive(srcPath, dstPath, keyB64 string) error {
 		os.Remove(dstPath)
 		return fmt.Errorf("encrypt archive: %w", err)
 	}
+	// A failed close means a truncated archive: report it now, while the
+	// plaintext still exists, not at restore time.
+	if err := dst.Close(); err != nil {
+		os.Remove(dstPath)
+		return fmt.Errorf("write encrypted archive: %w", err)
+	}
 	return nil
 }
 
@@ -231,138 +237,188 @@ func (e *Executor) backupRestore(ctx context.Context, params map[string]any) (an
 	return map[string]any{"ok": true, "restored": count, "archive": archive}, nil
 }
 
-// safeExtractTar extracts a tar archive whose members are paths like
-// "var/www/site/index.html" back to their original absolute locations.
-// Symlinks, hardlinks, devices, absolute names, "..", and any member
-// resolving outside the allowed bases abort the whole restore.
+// safeExtractTar restores a tar archive whose members are named like
+// "var/www/site/index.html" to their original absolute locations.
 func safeExtractTar(tarPath string) (int, error) {
-	f, err := os.Open(tarPath)
-	if err != nil {
-		return 0, fmt.Errorf("open tar: %w", err)
-	}
-	defer f.Close()
-	tr := tar.NewReader(f)
-	count := 0
-	for {
-		hdr, err := tr.Next()
-		if err == io.EOF {
-			return count, nil
-		}
-		if err != nil {
-			return count, fmt.Errorf("read tar entry: %w", err)
-		}
-		name := filepath.Clean(hdr.Name)
-		if name == "." || name == "/" {
-			continue
-		}
-		if filepath.IsAbs(name) || strings.HasPrefix(name, "..") || strings.Contains(name, "../") {
-			return count, fmt.Errorf("tar member %q rejected (absolute or traversal)", hdr.Name)
-		}
-		// Map back to the original absolute location and re-validate against
-		// the allowed bases (with symlink resolution).
-		dest := filepath.Join("/", name)
-		if err := validatePath(dest); err != nil {
-			return count, fmt.Errorf("tar member %q rejected: %w", hdr.Name, err)
-		}
-		switch hdr.Typeflag {
-		case tar.TypeDir:
-			if err := os.MkdirAll(dest, 0755); err != nil {
-				return count, fmt.Errorf("mkdir %s: %w", dest, err)
-			}
-		case tar.TypeReg:
-			// Refuse to overwrite through a pre-existing symlink.
-			if fi, err := os.Lstat(dest); err == nil && fi.Mode()&os.ModeSymlink != 0 {
-				return count, fmt.Errorf("tar member %q is a pre-existing symlink; refusing to write through it", dest)
-			}
-			if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
-				return count, fmt.Errorf("mkdir %s: %w", filepath.Dir(dest), err)
-			}
-			mode := os.FileMode(hdr.Mode) & 0777
-			if mode == 0 {
-				mode = 0644
-			}
-			out, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
-			if err != nil {
-				return count, fmt.Errorf("create %s: %w", dest, err)
-			}
-			if _, err := io.Copy(out, io.LimitReader(tr, 8<<30)); err != nil {
-				out.Close()
-				return count, fmt.Errorf("write %s: %w", dest, err)
-			}
-			out.Close()
-			count++
-		case tar.TypeSymlink, tar.TypeLink, tar.TypeChar, tar.TypeBlock, tar.TypeFifo:
-			return count, fmt.Errorf("tar member %q rejected: type %d (symlink/device members are not restored)", hdr.Name, hdr.Typeflag)
-		default:
-			return count, fmt.Errorf("tar member %q rejected: unknown type %d", hdr.Name, hdr.Typeflag)
-		}
-	}
+	return extractTar(tarPath, "/", allowedBasePrefixes, os.Geteuid() == 0)
 }
 
-// safeExtractTarTo extracts a tar's members UNDER destRoot (keeping their
-// relative paths), with the same member guards as safeExtractTar but
-// WITHOUT touching any real target. Used by backup.test-restore to prove
-// an archive is restorable in a scratch directory.
+// safeExtractTarTo extracts an archive below destRoot instead, without
+// touching the original location (backup.test-restore).
 func safeExtractTarTo(tarPath, destRoot string) (int, error) {
+	if err := os.MkdirAll(destRoot, 0700); err != nil {
+		return 0, err
+	}
+	root, err := filepath.EvalSymlinks(destRoot)
+	if err != nil {
+		return 0, err
+	}
+	return extractTar(tarPath, root, []string{root}, false)
+}
+
+// insideBases reports whether an absolute, clean path is one of the bases or
+// below one. Any file name is fine here: a site contains .git, .env and
+// names with spaces, and a restore must bring all of them back.
+func insideBases(path string, bases []string) bool {
+	for _, base := range bases {
+		if path == base || strings.HasPrefix(path, base+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// extractTar writes the members of a tar archive below root and returns the
+// number of files restored. Every member must stay inside bases, both by name
+// and after resolving the symlinks of its parent directory. Symlinks are
+// created last, so no member can be written through a link from the archive.
+// Devices and FIFOs are refused.
+func extractTar(tarPath, root string, bases []string, restoreOwner bool) (int, error) {
 	f, err := os.Open(tarPath)
 	if err != nil {
 		return 0, fmt.Errorf("open tar: %w", err)
 	}
 	defer f.Close()
-	if err := os.MkdirAll(destRoot, 0755); err != nil {
-		return 0, err
+
+	place := func(name string) (string, error) {
+		clean := filepath.Clean(name)
+		if filepath.IsAbs(clean) || hasDotDotComponent(clean) {
+			return "", fmt.Errorf("tar member %q rejected (absolute or traversal)", name)
+		}
+		dest := filepath.Join(root, clean)
+		parent, err := resolveExisting(filepath.Dir(dest))
+		if err != nil {
+			return "", fmt.Errorf("tar member %q: %w", name, err)
+		}
+		if !insideBases(dest, bases) || (dest != root && !insideBases(filepath.Join(parent, filepath.Base(dest)), bases)) {
+			return "", fmt.Errorf("tar member %q rejected: outside the allowed directories", name)
+		}
+		return dest, nil
 	}
-	tr := tar.NewReader(f)
+	owner := func(dest string, hdr *tar.Header) error {
+		if !restoreOwner {
+			return nil
+		}
+		return os.Lchown(dest, hdr.Uid, hdr.Gid)
+	}
+
+	type link struct {
+		dest string
+		hdr  *tar.Header
+	}
+	var symlinks []link
 	count := 0
+	tr := tar.NewReader(f)
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
-			return count, nil
+			break
 		}
 		if err != nil {
 			return count, fmt.Errorf("read tar entry: %w", err)
 		}
-		name := filepath.Clean(hdr.Name)
-		if name == "." || name == "/" {
+		if clean := filepath.Clean(hdr.Name); clean == "." || clean == "/" {
 			continue
 		}
-		if filepath.IsAbs(name) || strings.HasPrefix(name, "..") || strings.Contains(name, "../") {
-			return count, fmt.Errorf("tar member %q rejected (absolute or traversal)", hdr.Name)
+		dest, err := place(hdr.Name)
+		if err != nil {
+			return count, err
 		}
-		dest := filepath.Join(destRoot, name)
-		// Belt and braces: the joined path must stay under destRoot.
-		if !strings.HasPrefix(dest, destRoot+string(filepath.Separator)) && dest != destRoot {
-			return count, fmt.Errorf("tar member %q escapes the scratch root", hdr.Name)
-		}
-		switch hdr.Typeflag {
-		case tar.TypeDir:
-			if err := os.MkdirAll(dest, 0755); err != nil {
-				return count, fmt.Errorf("mkdir %s: %w", dest, err)
-			}
-		case tar.TypeReg:
+		if hdr.Typeflag != tar.TypeDir {
 			if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
 				return count, fmt.Errorf("mkdir %s: %w", filepath.Dir(dest), err)
 			}
-			mode := os.FileMode(hdr.Mode) & 0777
-			if mode == 0 {
-				mode = 0644
+		}
+		switch hdr.Typeflag {
+		case tar.TypeDir:
+			if err := restoreDir(dest, hdr); err != nil {
+				return count, err
 			}
-			out, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
-			if err != nil {
-				return count, fmt.Errorf("create %s: %w", dest, err)
+			if err := owner(dest, hdr); err != nil {
+				return count, err
 			}
-			if _, err := io.Copy(out, io.LimitReader(tr, 8<<30)); err != nil {
-				out.Close()
-				return count, fmt.Errorf("write %s: %w", dest, err)
+		case tar.TypeReg:
+			if err := restoreFile(dest, hdr, tr); err != nil {
+				return count, err
 			}
-			out.Close()
+			if err := owner(dest, hdr); err != nil {
+				return count, err
+			}
 			count++
-		case tar.TypeSymlink, tar.TypeLink, tar.TypeChar, tar.TypeBlock, tar.TypeFifo:
-			return count, fmt.Errorf("tar member %q rejected: type %d (symlink/device members are not restored)", hdr.Name, hdr.Typeflag)
+		case tar.TypeLink:
+			src, err := place(hdr.Linkname)
+			if err != nil {
+				return count, err
+			}
+			if err := removeNonDir(dest); err != nil {
+				return count, err
+			}
+			if err := os.Link(src, dest); err != nil {
+				return count, fmt.Errorf("link %s: %w", dest, err)
+			}
+			count++
+		case tar.TypeSymlink:
+			symlinks = append(symlinks, link{dest, hdr})
 		default:
-			return count, fmt.Errorf("tar member %q rejected: unknown type %d", hdr.Name, hdr.Typeflag)
+			return count, fmt.Errorf("tar member %q rejected: type %d is not restored", hdr.Name, hdr.Typeflag)
 		}
 	}
+	for _, l := range symlinks {
+		if err := removeNonDir(l.dest); err != nil {
+			return count, err
+		}
+		if err := os.Symlink(l.hdr.Linkname, l.dest); err != nil {
+			return count, fmt.Errorf("symlink %s: %w", l.dest, err)
+		}
+		if err := owner(l.dest, l.hdr); err != nil {
+			return count, err
+		}
+	}
+	return count, nil
+}
+
+func restoreDir(dest string, hdr *tar.Header) error {
+	if fi, err := os.Lstat(dest); err == nil && !fi.IsDir() {
+		return fmt.Errorf("cannot restore directory %s: something else is there", dest)
+	}
+	if err := os.MkdirAll(dest, 0755); err != nil {
+		return fmt.Errorf("mkdir %s: %w", dest, err)
+	}
+	return os.Chmod(dest, os.FileMode(hdr.Mode)&0777)
+}
+
+// restoreFile replaces whatever is at dest with the archived file. Removing
+// the old entry first means an existing symlink is replaced, not followed.
+func restoreFile(dest string, hdr *tar.Header, r io.Reader) error {
+	if err := removeNonDir(dest); err != nil {
+		return err
+	}
+	out, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return fmt.Errorf("create %s: %w", dest, err)
+	}
+	if _, err := io.Copy(out, r); err != nil { // #nosec G110 -- the archive was produced by backup.create on this server
+		out.Close()
+		return fmt.Errorf("write %s: %w", dest, err)
+	}
+	if err := out.Close(); err != nil {
+		return fmt.Errorf("write %s: %w", dest, err)
+	}
+	return os.Chmod(dest, os.FileMode(hdr.Mode)&0777)
+}
+
+func removeNonDir(path string) error {
+	fi, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if fi.IsDir() {
+		return fmt.Errorf("cannot replace directory %s", path)
+	}
+	return os.Remove(path)
 }
 
 // sha256File returns the hex SHA-256 and size of a file, streaming.
@@ -435,7 +491,9 @@ func (e *Executor) backupTestRestore(ctx context.Context, params map[string]any)
 			out.Close()
 			return nil, fmt.Errorf("decrypt archive: %w", err)
 		}
-		out.Close()
+		if err := out.Close(); err != nil {
+			return nil, fmt.Errorf("scratch decrypt file: %w", err)
+		}
 		plain = dst
 	}
 
@@ -447,12 +505,13 @@ func (e *Executor) backupTestRestore(ctx context.Context, params map[string]any)
 
 	// 3. LIST members into the scratch dir with the safe extractor, then
 	//    count + total size. Reuses every guard the real restore uses.
-	count, err := safeExtractTarTo(tmpTar, scratch)
+	extracted := filepath.Join(scratch, "files")
+	count, err := safeExtractTarTo(tmpTar, extracted)
 	if err != nil {
 		return nil, fmt.Errorf("test restore failed: %w", err)
 	}
 	var total int64
-	_ = filepath.Walk(scratch, func(_ string, info os.FileInfo, err error) error {
+	_ = filepath.Walk(extracted, func(_ string, info os.FileInfo, err error) error {
 		if err == nil && info.Mode().IsRegular() {
 			total += info.Size()
 		}

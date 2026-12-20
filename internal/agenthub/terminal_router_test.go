@@ -9,7 +9,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/mhmhthegreat/gopilot/internal/proto"
+	"github.com/mrmhthegreat/gopilot/internal/proto"
 )
 
 // fakeTerminalRouter records the events handed to it.

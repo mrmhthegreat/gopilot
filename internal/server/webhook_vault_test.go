@@ -28,9 +28,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mhmhthegreat/gopilot/internal/auth"
-	"github.com/mhmhthegreat/gopilot/internal/deploy"
-	"github.com/mhmhthegreat/gopilot/internal/vault"
+	"github.com/mrmhthegreat/gopilot/internal/auth"
+	"github.com/mrmhthegreat/gopilot/internal/deploy"
+	"github.com/mrmhthegreat/gopilot/internal/vault"
 	_ "modernc.org/sqlite"
 )
 

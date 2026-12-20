@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mhmhthegreat/gopilot/internal/server/hosts"
+	"github.com/mrmhthegreat/gopilot/internal/server/hosts"
 )
 
 // TestCreate_NotImplemented verifies all three providers refuse to provision

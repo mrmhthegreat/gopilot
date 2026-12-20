@@ -1,6 +1,6 @@
 -- 000001_init.up.sql
 -- Initial schema for GoPilot Master.
--- See docs/DATA_MODEL.md for the full data model.
+-- See internal/db/migrations for the full data model.
 --
 -- This migration creates the foundation tables for M1a:
 --   - settings (global key-value)

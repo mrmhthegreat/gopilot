@@ -547,6 +547,7 @@
       'nav.audit': 'Audit Log',
       'nav.system': 'System',
       'nav.overview': 'Overview',
+      'nav.account': 'Account',
       'nav.logout': 'Log out',
       'topbar.signed_in_as': 'Signed in as',
     },

@@ -10,6 +10,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 )
 
@@ -166,9 +167,17 @@ func (s *Service) CancelRollback(serverID int64) error {
 	return nil
 }
 
+// exec runs a best-effort update of the master's record. The change on the
+// server has already happened, so a failure here is logged, not returned.
+func (s *Service) exec(query string, args ...any) {
+	if _, err := s.db.Exec(query, args...); err != nil {
+		slog.Error("security settings update", "err", err)
+	}
+}
+
 // clearRollback clears the pending-rollback record.
 func (s *Service) clearRollback(serverID int64) {
-	s.db.Exec(`UPDATE security_settings SET rollback_timer_active = 0, rollback_expires_at = NULL, updated_at = ? WHERE server_id = ?`, time.Now(), serverID)
+	s.exec(`UPDATE security_settings SET rollback_timer_active = 0, rollback_expires_at = NULL, updated_at = ? WHERE server_id = ?`, time.Now(), serverID)
 }
 
 // Fail2Ban toggles Fail2Ban (errors from the agent are surfaced).
@@ -198,7 +207,7 @@ func (s *Service) AutoUpdates(serverID int64, enabled bool) error {
 // "confirm within 5 minutes" state.
 func (s *Service) startRollbackTimer(serverID int64) {
 	exp := time.Now().Add(5 * time.Minute)
-	s.db.Exec(`UPDATE security_settings SET rollback_timer_active = 1, rollback_expires_at = ?, updated_at = ? WHERE server_id = ?`, exp, time.Now(), serverID)
+	s.exec(`UPDATE security_settings SET rollback_timer_active = 1, rollback_expires_at = ?, updated_at = ? WHERE server_id = ?`, exp, time.Now(), serverID)
 }
 
 // updateSetting is a helper to update a boolean setting.
@@ -209,7 +218,7 @@ func (s *Service) updateSetting(serverID int64, col string, val bool) {
 	}
 	switch col {
 	case "ufw_enabled", "root_password_login", "fail2ban_enabled", "auto_updates":
-		s.db.Exec(`UPDATE security_settings SET `+col+` = ?, updated_at = ? WHERE server_id = ?`, v, time.Now(), serverID) // #nosec G202 -- col is from the fixed switch-case allowlist above, never user input
+		s.exec(`UPDATE security_settings SET `+col+` = ?, updated_at = ? WHERE server_id = ?`, v, time.Now(), serverID) // #nosec G202 -- col is from the fixed switch-case allowlist above, never user input
 	}
 }
 
@@ -217,6 +226,6 @@ func (s *Service) updateSetting(serverID int64, col string, val bool) {
 func (s *Service) updateSettingInt(serverID int64, col string, val int) {
 	switch col {
 	case "ssh_port":
-		s.db.Exec(`UPDATE security_settings SET `+col+` = ?, updated_at = ? WHERE server_id = ?`, val, time.Now(), serverID) // #nosec G202 -- col is from the fixed switch-case allowlist above, never user input
+		s.exec(`UPDATE security_settings SET `+col+` = ?, updated_at = ? WHERE server_id = ?`, val, time.Now(), serverID) // #nosec G202 -- col is from the fixed switch-case allowlist above, never user input
 	}
 }

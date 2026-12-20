@@ -19,6 +19,17 @@
     <tbody id="alerts-list"><tr><td colspan="6"><div class="skeleton"></div></td></tr></tbody></table>
   </div>
 </div>
+<div class="card">
+  <div class="card-title">Settings</div>
+  <form id="monitor-form" class="form-stack">
+    <label class="checkbox-row"><input type="checkbox" name="enabled"><span>Collect metrics in the background</span></label>
+    <label><span>Interval (seconds)</span><input type="number" name="interval_sec" min="10" value="30" required></label>
+    <label><span>Alert when CPU is above (%)</span><input type="number" name="cpu_pct" min="0" max="100" placeholder="off"></label>
+    <label><span>Alert when memory is above (%)</span><input type="number" name="ram_pct" min="0" max="100" placeholder="off"></label>
+    <label><span>Alert when disk is above (%)</span><input type="number" name="disk_pct" min="0" max="100" placeholder="off"></label>
+    <div class="button-row"><button type="submit" class="btn btn-primary">Save</button></div>
+  </form>
+</div>
 <!-- F42 fix: chart.js is only loaded here, not on every page. -->
 <script nonce="{{.Nonce}}" src="/static/js/chart.js?v={{.BuildVersion}}"
         integrity="sha384-0+sd/eGAuV/Wbe40wc55AF8iknJDZsGpks9HUItnKD7QbrJ89IvH8rQtpnzImfO5"
@@ -31,6 +42,36 @@ const cpuChart = new MetricChart(document.getElementById('cpu-chart'), {label:'C
 const ramChart = new MetricChart(document.getElementById('ram-chart'), {label:'RAM',max:100,unit:'%',color:'#22c55e',bgColor:'rgba(34,197,94,0.1)'});
 const netChart = new MetricChart(document.getElementById('net-chart'), {label:'Network',max:1024,unit:' KB/s',color:'#eab308',bgColor:'rgba(234,179,8,0.1)'});
 const diskChart = new MetricChart(document.getElementById('disk-chart'), {label:'Disk',max:100,unit:'%',color:'#a855f7',bgColor:'rgba(168,85,247,0.1)'});
+
+// --- Settings: background collection and alert limits ---
+const monForm = document.getElementById('monitor-form');
+const LIMITS = ['cpu_pct', 'ram_pct', 'disk_pct'];
+let monSettings = {};
+async function loadSettings() {
+  const r = await GoPilot.api('GET', `/api/servers/${sid}/monitor`);
+  if (!r.ok) return;
+  monSettings = r.data || {};
+  let limits = {};
+  try { limits = JSON.parse(monSettings.thresholds || '{}'); } catch (e) { /* keep the fields empty */ }
+  monForm.elements.enabled.checked = !!monSettings.enabled;
+  monForm.elements.interval_sec.value = monSettings.interval_sec || 30;
+  LIMITS.forEach(k => { monForm.elements[k].value = limits[k] || ''; });
+}
+monForm.addEventListener('submit', async function (e) {
+  e.preventDefault();
+  const limits = {};
+  LIMITS.forEach(k => { const v = Number(monForm.elements[k].value); if (v > 0) limits[k] = v; });
+  const r = await GoPilot.api('PUT', `/api/servers/${sid}/monitor`, {
+    enabled: monForm.elements.enabled.checked,
+    mode: 'agent',
+    interval_sec: Number(monForm.elements.interval_sec.value),
+    thresholds: JSON.stringify(limits),
+    alert_channels: monSettings.alert_channels || '',
+  });
+  if (r.ok) { GoPilot.toast('success', 'Monitoring settings saved'); }
+  else { GoPilot.toast('error', r.data?.error?.message || 'Could not save the settings'); }
+});
+loadSettings();
 
 function ramPctOf(m) { return m.ram_total ? (m.ram_used / m.ram_total * 100) : 0; }
 function diskPctOf(m) { return m.disk_total ? (m.disk_used / m.disk_total * 100) : 0; }

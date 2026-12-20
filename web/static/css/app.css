@@ -225,10 +225,14 @@ tbody tr:hover { background: rgba(51,65,85,0.3); }
 
 /* --- Banners --- */
 .banner { padding: 0.75rem 1rem; border-radius: var(--radius); font-size: 0.85rem; margin-bottom: 1rem; }
-.banner-error { background: var(--danger-bg); color: #fecaca; border: 1px solid #b91c1c; }
-.banner-success { background: #14532d; color: #bbf7d0; border: 1px solid var(--success); }
-.banner-warning { background: #422006; color: #fde68a; border: 1px solid var(--warning); }
-.banner-info { background: #1e3a8a; color: #bfdbfe; border: 1px solid var(--primary); }
+.banner-error { background: #fef2f2; color: #991b1b; border: 1px solid #fca5a5; }
+.banner-success { background: #f0fdf4; color: #166534; border: 1px solid #86efac; }
+.banner-warning { background: #fffbeb; color: #854d0e; border: 1px solid #fcd34d; }
+.banner-info { background: #eff6ff; color: #1e40af; border: 1px solid #93c5fd; }
+html[data-theme="dark"] .banner-error { background: #450a0a; color: #fecaca; border-color: #b91c1c; }
+html[data-theme="dark"] .banner-success { background: #14532d; color: #bbf7d0; border-color: var(--success); }
+html[data-theme="dark"] .banner-warning { background: #422006; color: #fde68a; border-color: var(--warning); }
+html[data-theme="dark"] .banner-info { background: #1e3a8a; color: #bfdbfe; border-color: var(--primary); }
 
 /* --- Color utility classes (F9: replaces inline style="color:var(--success)") --- */
 .text-success { color: var(--success); }
@@ -647,3 +651,6 @@ pre#token-plaintext {
    Values are vault-encrypted and never listed; the placeholder shows
    only dots. */
 .env-value-hidden { color: var(--text-muted); letter-spacing: 0.15em; }
+
+/* Log out is a button that looks like the sidebar links around it. */
+button.sidebar-link { width: 100%; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }

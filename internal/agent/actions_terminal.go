@@ -18,7 +18,7 @@ package agent
 //	terminal.output {session_id, data_b64}    (every read chunk)
 //	terminal.exit   {session_id}              (bash exited / PTY closed)
 //
-// Security caps enforced here (docs/THREAT_MODEL.md section 6.3):
+// Security caps enforced here (docs/THREAT_MODEL.md):
 //   - max 2 concurrent PTY sessions per Agent,
 //   - 5-minute idle timeout (a reaper goroutine kills idle sessions),
 //   - 30-minute hard lifetime cap,
@@ -41,7 +41,7 @@ import (
 
 	"github.com/creack/pty"
 
-	"github.com/mhmhthegreat/gopilot/internal/proto"
+	"github.com/mrmhthegreat/gopilot/internal/proto"
 )
 
 // Terminal session caps (threat model 6.3 / R1).

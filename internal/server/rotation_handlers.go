@@ -30,9 +30,9 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/mhmhthegreat/gopilot/internal/auth"
-	"github.com/mhmhthegreat/gopilot/internal/signing"
-	"github.com/mhmhthegreat/gopilot/internal/vault"
+	"github.com/mrmhthegreat/gopilot/internal/auth"
+	"github.com/mrmhthegreat/gopilot/internal/signing"
+	"github.com/mrmhthegreat/gopilot/internal/vault"
 )
 
 // registerSigningKeyRoutes wires the rotation endpoint (global admin only;

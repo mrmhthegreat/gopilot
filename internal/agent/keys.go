@@ -34,7 +34,7 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/mhmhthegreat/gopilot/internal/proto"
+	"github.com/mrmhthegreat/gopilot/internal/proto"
 )
 
 // trustedKeysFile is the persisted trusted-key list, JSON array of

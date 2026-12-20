@@ -91,11 +91,7 @@ func validateDockerRunArgs(args []string) error {
 			return fmt.Errorf("flag %q is not allowed in docker.run", a)
 
 		case strings.HasPrefix(a, "--cap-drop"):
-			if a == "--cap-drop" {
-				if i+1 < len(args) && args[i+1] == "ALL" {
-					sawCapDropAll = true
-				}
-			} else if a == "--cap-drop=ALL" {
+			if a == "--cap-drop=ALL" || (a == "--cap-drop" && i+1 < len(args) && args[i+1] == "ALL") {
 				sawCapDropAll = true
 			}
 
@@ -283,14 +279,4 @@ func (e *Executor) dockerLogin(ctx context.Context, params map[string]any) (any,
 		return nil, fmt.Errorf("docker login: %w: %s", err, string(out))
 	}
 	return map[string]any{"output": string(out)}, nil
-}
-
-// containsArg checks if an arg array contains a given prefix.
-func containsArg(args []string, prefix string) bool {
-	for _, a := range args {
-		if strings.HasPrefix(a, prefix) || a == prefix {
-			return true
-		}
-	}
-	return false
 }

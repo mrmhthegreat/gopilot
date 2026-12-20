@@ -27,7 +27,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/mhmhthegreat/gopilot/web"
+	"github.com/mrmhthegreat/gopilot/web"
 )
 
 // Context keys set by requireAuth.
@@ -346,7 +346,7 @@ func (s *Server) handleTokensPage(c *gin.Context) {
 		CSRFToken: s.csrfTokenForRequest(c),
 		Nonce:     c.GetString("csp_nonce"),
 	}
-	s.renderer.RenderPageWithLayout(c.Writer, data)
+	s.renderPage(c, data)
 }
 
 // boolToInt returns 1 for true, 0 for false (SQLite has no native bool).

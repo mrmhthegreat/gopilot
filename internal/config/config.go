@@ -110,7 +110,7 @@ func Load(flags map[string]string) (*Config, error) {
 
 	// Derive the agent binary path if none was set: <DataDir>/gopilot-agent.
 	if cfg.AgentBinaryPath == "" {
-		cfg.AgentBinaryPath = filepath.Join(cfg.DataDir, DefaultAgentBinaryName)
+		cfg.AgentBinaryPath = findAgentBinary(cfg.DataDir)
 	}
 
 	return cfg, nil
@@ -275,4 +275,21 @@ func SplitCSV(v string) []string {
 		return nil
 	}
 	return out
+}
+
+// findAgentBinary locates the Agent that "Add server" uploads: the data
+// directory first (an explicit override), then beside the running Master,
+// where the installer and the Docker image put it.
+func findAgentBinary(dataDir string) string {
+	inData := filepath.Join(dataDir, DefaultAgentBinaryName)
+	if _, err := os.Stat(inData); err == nil {
+		return inData
+	}
+	if exe, err := os.Executable(); err == nil {
+		beside := filepath.Join(filepath.Dir(exe), DefaultAgentBinaryName)
+		if _, err := os.Stat(beside); err == nil {
+			return beside
+		}
+	}
+	return inData
 }

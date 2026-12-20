@@ -37,7 +37,7 @@ func (e *Executor) fileRead(ctx context.Context, params map[string]any) (any, er
 func (e *Executor) fileWrite(ctx context.Context, params map[string]any) (any, error) {
 	path := getString(params, "path")
 	content := getString(params, "content")
-	if err := validatePath(path); err != nil {
+	if err := validateManagedPath(path); err != nil {
 		return nil, err
 	}
 	mode := 0644
@@ -59,6 +59,11 @@ func (e *Executor) fileWrite(ctx context.Context, params map[string]any) (any, e
 	}
 	if err := os.WriteFile(path, []byte(content), os.FileMode(mode)); err != nil {
 		return nil, fmt.Errorf("write: %w", err)
+	}
+	// WriteFile keeps the mode of a file that already exists, so a .env that
+	// was world-readable would stay that way.
+	if err := os.Chmod(path, os.FileMode(mode)); err != nil {
+		return nil, fmt.Errorf("chmod: %w", err)
 	}
 	return map[string]any{"ok": true, "path": path, "mode": mode}, nil
 }
@@ -180,10 +185,14 @@ func (e *Executor) fileExtract(ctx context.Context, params map[string]any) (any,
 			return nil, fmt.Errorf("zip-slip: symlink %q rejected", name)
 		}
 		if f.FileInfo().IsDir() {
-			os.MkdirAll(absTarget, 0755)
+			if err := os.MkdirAll(absTarget, 0755); err != nil {
+				return nil, fmt.Errorf("mkdir: %w", err)
+			}
 			continue
 		}
-		os.MkdirAll(filepath.Dir(absTarget), 0755)
+		if err := os.MkdirAll(filepath.Dir(absTarget), 0755); err != nil {
+			return nil, fmt.Errorf("mkdir: %w", err)
+		}
 		// Symlink-escape guard: a symlink planted in the destination (e.g.
 		// left by an earlier deploy) must not redirect this member outside
 		// the destination.
@@ -226,8 +235,10 @@ func (e *Executor) fileExtract(ctx context.Context, params map[string]any) (any,
 		}
 		totalSize += n
 		rc.Close()
-		out.Close()
-		count++
+		// Close reports delayed write errors such as a full disk.
+		if err := out.Close(); err != nil {
+			return nil, fmt.Errorf("write %q: %w", name, err)
+		}
 	}
 	return map[string]any{"extracted": count}, nil
 }

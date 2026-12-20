@@ -13,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -291,10 +292,74 @@ func TestSafeExtractTarRejectsEscapes(t *testing.T) {
 		t.Fatal("../ traversal member must be rejected")
 	}
 
-	// 4. Symlink member is rejected.
-	sym := build([]tar.Header{{Name: rel + "/lnk", Mode: 0777, Typeflag: tar.TypeSymlink, Linkname: "/etc/shadow"}}, []string{""})
-	if _, err := safeExtractTar(sym); err == nil {
-		t.Fatal("symlink member must be rejected")
+	// 4. Nothing is written through a symlink, neither one that is already
+	// on disk nor one from the same archive.
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(base, "onDisk")); err != nil {
+		t.Fatal(err)
+	}
+	thru := build([]tar.Header{{Name: rel + "/onDisk/f", Mode: 0644, Typeflag: tar.TypeReg}}, []string{"x"})
+	if _, err := safeExtractTar(thru); err == nil {
+		t.Error("a member below an escaping symlink must be rejected")
+	}
+	planted := build([]tar.Header{
+		{Name: rel + "/lnk", Mode: 0777, Typeflag: tar.TypeSymlink, Linkname: outside},
+		{Name: rel + "/lnk/f", Mode: 0644, Typeflag: tar.TypeReg},
+	}, []string{"", "x"})
+	_, _ = safeExtractTar(planted) // may fail; it must not write outside
+	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+		t.Errorf("restore wrote outside the allowed directory: %v", entries)
+	}
+}
+
+// TestRestoreBringsBackARealProject: a deployed project has hidden files, a
+// "current" symlink, executables and odd names. All of it must survive.
+func TestRestoreBringsBackARealProject(t *testing.T) {
+	if _, err := exec.LookPath("tar"); err != nil {
+		t.Skip("tar not installed")
+	}
+	base := realTempDir(t)
+	withTestBases(t, base)
+	site := filepath.Join(base, "site")
+	files := map[string]os.FileMode{"releases/1/.git/HEAD": 0644, "releases/1/run.sh": 0755, "releases/1/a b@2x.png": 0640, ".env": 0600}
+	for name, mode := range files {
+		p := filepath.Join(site, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(name), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(site, "releases/1"), filepath.Join(site, "current")); err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(t.TempDir(), "b.tar")
+	if out, err := exec.Command("tar", "-cf", archive, "-C", "/", strings.TrimPrefix(site, "/")).CombinedOutput(); err != nil {
+		t.Fatalf("tar: %v %s", err, out)
+	}
+	scratch := filepath.Join(t.TempDir(), "scratch")
+	if n, err := safeExtractTarTo(archive, scratch); err != nil || n != len(files) {
+		t.Fatalf("test restore: %d files, %v", n, err)
+	}
+	for _, wipe := range []bool{false, true} { // over the existing site, then from nothing
+		if wipe {
+			if err := os.RemoveAll(site); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if n, err := safeExtractTar(archive); err != nil || n != len(files) {
+			t.Fatalf("restore (wipe=%v): %d files, %v", wipe, n, err)
+		}
+	}
+	for name, mode := range files {
+		st, err := os.Stat(filepath.Join(site, name))
+		if err != nil || st.Mode().Perm() != mode {
+			t.Errorf("%s: %v %v, want mode %v", name, st, err, mode)
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(site, "current", "run.sh")); err != nil || string(b) != "releases/1/run.sh" {
+		t.Errorf("the current symlink is broken: %q %v", b, err)
 	}
 }
 

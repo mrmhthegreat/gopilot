@@ -125,6 +125,9 @@ func TestArgon2idRecoveryCodes(t *testing.T) {
 		t.Errorf("verify correct code: ok=%v err=%v", ok, err)
 	}
 	ok, err = Argon2idVerify("WRONGCODE1234567", enc)
+	if err != nil {
+		t.Errorf("verify wrong code: %v", err)
+	}
 	if ok {
 		t.Error("wrong code should not verify")
 	}

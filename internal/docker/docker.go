@@ -1,6 +1,6 @@
 // Package docker implements Docker project management .
 //
-// Design (see docs/ARCHITECTURE.md and docs/THREAT_MODEL.md section 10.6):
+// Design (see docs/ARCHITECTURE.md and docs/THREAT_MODEL.md):
 //
 //   - Extends the existing deploy projects with a Docker deploy mode.
 //     Direct Go projects remain unchanged.

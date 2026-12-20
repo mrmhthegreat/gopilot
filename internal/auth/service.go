@@ -29,7 +29,7 @@ type RegisterResult struct {
 //   - No admin exists yet (registration is closed otherwise).
 //   - A valid, unused, unexpired setup token.
 //
-// See docs/THREAT_MODEL.md section 4.
+// See docs/THREAT_MODEL.md
 func (s *Service) Register(username, password, setupToken string) (*RegisterResult, error) {
 	if username == "" {
 		return nil, errors.New("username is required")

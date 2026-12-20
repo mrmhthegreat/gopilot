@@ -12,7 +12,7 @@
 // speed are computed from deltas between two reads of /proc/stat and
 // /proc/net/dev.
 //
-// Storage: batch writes, separate metrics DB, retention + downsampling
+// Storage: raw samples in the main database, kept for seven days
 // (10s for 24h, 1m for 7d, 5m for 30d).
 //
 // Alerts: server offline after 3 missed heartbeats, thresholds with "for
@@ -305,31 +305,43 @@ func (s *Service) EvaluateThresholds(m *Metric) error {
 	if err := json.Unmarshal([]byte(st.Thresholds), &th); err != nil {
 		return fmt.Errorf("parse thresholds: %w", err)
 	}
-	if th.CPUPct > 0 && m.CPUPct > th.CPUPct {
-		if _, err := s.CreateAlert(m.ServerID, "cpu_high",
-			fmt.Sprintf("CPU usage %.1f%% exceeds threshold %.1f%%", m.CPUPct, th.CPUPct), "warning"); err != nil {
-			return fmt.Errorf("create cpu alert: %w", err)
+	pct := func(used, total int64) float64 {
+		if total <= 0 {
+			return 0
 		}
+		return float64(used) / float64(total) * 100
 	}
-	if th.RAMPct > 0 && m.RAMTotal > 0 {
-		ramPct := float64(m.RAMUsed) / float64(m.RAMTotal) * 100
-		if ramPct > th.RAMPct {
-			if _, err := s.CreateAlert(m.ServerID, "ram_high",
-				fmt.Sprintf("RAM usage %.1f%% exceeds threshold %.1f%%", ramPct, th.RAMPct), "warning"); err != nil {
-				return fmt.Errorf("create ram alert: %w", err)
-			}
+	for _, check := range []struct {
+		atype, label string
+		value, limit float64
+	}{
+		{"cpu_high", "CPU", m.CPUPct, th.CPUPct},
+		{"ram_high", "RAM", pct(m.RAMUsed, m.RAMTotal), th.RAMPct},
+		{"disk_high", "Disk", pct(m.DiskUsed, m.DiskTotal), th.DiskPct},
+	} {
+		if check.limit <= 0 {
+			continue
 		}
-	}
-	if th.DiskPct > 0 && m.DiskTotal > 0 {
-		diskPct := float64(m.DiskUsed) / float64(m.DiskTotal) * 100
-		if diskPct > th.DiskPct {
-			if _, err := s.CreateAlert(m.ServerID, "disk_high",
-				fmt.Sprintf("Disk usage %.1f%% exceeds threshold %.1f%%", diskPct, th.DiskPct), "warning"); err != nil {
-				return fmt.Errorf("create disk alert: %w", err)
+		if check.value > check.limit {
+			if _, err := s.CreateAlert(m.ServerID, check.atype,
+				fmt.Sprintf("%s usage %.1f%% exceeds threshold %.1f%%", check.label, check.value, check.limit), "warning"); err != nil {
+				return fmt.Errorf("create %s alert: %w", check.atype, err)
 			}
+		} else if err := s.ResolveType(m.ServerID, check.atype); err != nil {
+			return fmt.Errorf("resolve %s alert: %w", check.atype, err)
 		}
 	}
 	return nil
+}
+
+// ResolveType closes the open alert of one type for a server once its
+// condition has cleared. Without this the deduplication in CreateAlert would
+// suppress every later alert of the same type.
+func (s *Service) ResolveType(serverID int64, atype string) error {
+	_, err := s.db.Exec(
+		`UPDATE alerts SET resolved_at = ? WHERE server_id = ? AND type = ? AND resolved_at IS NULL`,
+		time.Now(), serverID, atype)
+	return err
 }
 
 // CreateAlert records a new alert (with deduplication: if an unresolved alert
@@ -338,7 +350,9 @@ func (s *Service) EvaluateThresholds(m *Metric) error {
 func (s *Service) CreateAlert(serverID int64, atype, message, severity string) (*Alert, error) {
 	// Check for an existing unresolved alert of the same type.
 	var existing int
-	s.db.QueryRow(`SELECT count(*) FROM alerts WHERE server_id = ? AND type = ? AND resolved_at IS NULL`, serverID, atype).Scan(&existing)
+	if err := s.db.QueryRow(`SELECT count(*) FROM alerts WHERE server_id = ? AND type = ? AND resolved_at IS NULL`, serverID, atype).Scan(&existing); err != nil {
+		return nil, err
+	}
 	if existing > 0 {
 		return nil, nil // deduplicated
 	}
@@ -396,6 +410,15 @@ func (s *Service) History(serverID int64, hours int) ([]Metric, error) {
 		out[i], out[j] = out[j], out[i]
 	}
 	return out, nil
+}
+
+// metricsRetention is how long samples are kept. The UI shows 24 hours.
+const metricsRetention = 7 * 24 * time.Hour
+
+// PruneMetrics deletes samples older than the retention period.
+func (s *Service) PruneMetrics(now time.Time) error {
+	_, err := s.db.Exec(`DELETE FROM metrics WHERE ts < ?`, now.Add(-metricsRetention))
+	return err
 }
 
 // ListAlerts returns alerts, optionally filtered.

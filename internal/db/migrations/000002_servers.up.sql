@@ -1,6 +1,6 @@
 -- 000002_servers.up.sql
 -- Servers and server groups (M2).
--- See docs/DATA_MODEL.md sections 2.5 and 2.6.
+-- See internal/db/migrations
 
 CREATE TABLE server_groups (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -25,7 +25,7 @@ import (
 // strings on /static/* URLs in layout.html. Bump this on every release that
 // ships changed CSS/JS so browsers fetch fresh assets instead of serving
 // stale cached copies (F40 fix).
-const BuildVersion = "0.1.3"
+const BuildVersion = "0.2.0"
 
 // PageData is passed to every template.
 type PageData struct {
@@ -37,6 +37,7 @@ type PageData struct {
 	Nonce        string
 	ServerID     string
 	Sealed       bool
+	FirstRun     bool // no admin exists yet: show the create-admin form
 	BuildVersion string
 	// Page is the page template filename, e.g. "dashboard.html". The
 	// renderer uses it to pick the right cloned layout tree. If empty,

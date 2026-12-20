@@ -1,6 +1,6 @@
 // Package agent implements the GoPilot Agent.
 //
-// Design (see docs/ARCHITECTURE.md section 2.2):
+// Design (see docs/ARCHITECTURE.md):
 //   - The Agent runs on each managed server.
 //   - It connects OUTBOUND to the Master's :8444 listener over WSS with
 //     mTLS (its own client cert).
@@ -40,7 +40,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/mhmhthegreat/gopilot/internal/proto"
+	"github.com/mrmhthegreat/gopilot/internal/proto"
 )
 
 // Config holds the Agent's configuration.
@@ -316,9 +316,11 @@ func (a *Agent) Run(ctx context.Context) error {
 	a.mu.Unlock()
 
 	// Heartbeat goroutine.
-	go a.heartbeatLoop(ctx)
+	connCtx, cancelConn := context.WithCancel(ctx)
+	defer cancelConn() // stop both loops when this connection ends
+	go a.heartbeatLoop(connCtx)
 	// LEAK-2: ping ticker so the server's pong keeps our read deadline fresh.
-	go a.pingLoop(ctx)
+	go a.pingLoop(connCtx)
 	// Read loop (this blocks until the connection closes or ctx is cancelled).
 	return a.readLoop(ctx, readDeadline)
 }

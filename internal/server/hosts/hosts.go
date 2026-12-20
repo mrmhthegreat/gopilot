@@ -10,7 +10,7 @@
 //   - Multi-server overview.
 //   - Deleting a server (with confirmation token + Agent cert revocation).
 //
-// See docs/ARCHITECTURE.md and docs/THREAT_MODEL.md section 5 (R12).
+// See docs/ARCHITECTURE.md and docs/THREAT_MODEL.md (R12).
 package hosts
 
 import (
@@ -336,6 +336,7 @@ type Overview struct {
 	TotalServers int `json:"total_servers"`
 	OnlineCount  int `json:"online_count"`
 	OfflineCount int `json:"offline_count"`
+	ActiveSites  int `json:"active_sites"`
 }
 
 func (s *Service) Overview() (*Overview, error) {
@@ -344,8 +345,10 @@ func (s *Service) Overview() (*Overview, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.db.QueryRow(`SELECT count(*) FROM servers WHERE status = 'online'`).Scan(&o.OnlineCount)
-	s.db.QueryRow(`SELECT count(*) FROM servers WHERE status != 'online'`).Scan(&o.OfflineCount)
+	if err := s.db.QueryRow(`SELECT count(*) FROM servers WHERE status = 'online'`).Scan(&o.OnlineCount); err != nil {
+		return nil, err
+	}
+	o.OfflineCount = o.TotalServers - o.OnlineCount
 	return o, nil
 }
 

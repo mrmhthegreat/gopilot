@@ -14,15 +14,15 @@ package server
 // the empty state instead of erroring.
 
 import (
-	"fmt"
+	"encoding/csv"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/mhmhthegreat/gopilot/internal/audit"
-	"github.com/mhmhthegreat/gopilot/web"
+	"github.com/mrmhthegreat/gopilot/internal/audit"
+	"github.com/mrmhthegreat/gopilot/web"
 )
 
 // registerAuditRoutes wires /api/audit (read) and /audit (page).
@@ -58,21 +58,32 @@ func (s *Server) handleAuditExport(c *gin.Context) {
 	c.String(http.StatusOK, s.auditEntriesToCSV(entries))
 }
 
-// auditEntriesToCSV renders the journal as CSV with quoted fields.
+// auditEntriesToCSV renders the journal as RFC 4180 CSV.
 func (s *Server) auditEntriesToCSV(entries []audit.Entry) string {
 	var b strings.Builder
-	b.WriteString("seq,time,actor,action,server_id,ip,result\n")
+	w := csv.NewWriter(&b)
+	_ = w.Write([]string{"seq", "time", "actor", "action", "server_id", "ip", "result"}) // a strings.Builder never fails
 	for _, e := range entries {
 		serverID := ""
 		if e.ServerID != nil {
 			serverID = strconv.FormatInt(*e.ServerID, 10)
 		}
-		b.WriteString(fmt.Sprintf("%q,%q,%q,%q,%q,%q,%q\n",
-			strconv.FormatInt(e.Seq, 10),
-			e.When.Format(time.RFC3339),
-			e.Who, e.What, serverID, e.SourceIP, e.Result))
+		_ = w.Write([]string{
+			strconv.FormatInt(e.Seq, 10), e.When.Format(time.RFC3339),
+			csvText(e.Who), csvText(e.What), serverID, e.SourceIP, csvText(e.Result),
+		})
 	}
+	w.Flush()
 	return b.String()
+}
+
+// csvText stops a spreadsheet from running user-controlled text (such as an
+// attempted login name) as a formula.
+func csvText(v string) string {
+	if v != "" && strings.ContainsRune("=+-@\t\r", rune(v[0])) {
+		return "'" + v
+	}
+	return v
 }
 
 // handleAuditList returns the most recent audit entries, newest first.
@@ -115,5 +126,5 @@ func (s *Server) handleAuditPage(c *gin.Context) {
 		CSRFToken: s.csrfTokenForRequest(c),
 		Nonce:     c.GetString("csp_nonce"),
 	}
-	s.renderer.RenderPageWithLayout(c.Writer, data)
+	s.renderPage(c, data)
 }

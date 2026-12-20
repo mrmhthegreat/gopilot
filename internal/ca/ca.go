@@ -1,6 +1,6 @@
 // Package ca implements GoPilot's internal certificate authority.
 //
-// Design (see docs/ARCHITECTURE.md section 3.3 and 5.4):
+// Design (see docs/ARCHITECTURE.md):
 //   - The CA uses ECDSA P-256. It used to use Ed25519, which mainstream
 //     BROWSERS (Chrome, Edge, Brave, Safari) do not accept for TLS server
 //     certificates — the web UI failed to load in Chromium with

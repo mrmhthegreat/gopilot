@@ -40,31 +40,31 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/mhmhthegreat/gopilot/internal/agenthub"
-	"github.com/mhmhthegreat/gopilot/internal/auth"
-	"github.com/mhmhthegreat/gopilot/internal/backup"
-	"github.com/mhmhthegreat/gopilot/internal/ca"
-	"github.com/mhmhthegreat/gopilot/internal/config"
-	"github.com/mhmhthegreat/gopilot/internal/cron"
-	dbpkg "github.com/mhmhthegreat/gopilot/internal/database"
-	"github.com/mhmhthegreat/gopilot/internal/db"
-	"github.com/mhmhthegreat/gopilot/internal/deploy"
-	"github.com/mhmhthegreat/gopilot/internal/docker"
-	"github.com/mhmhthegreat/gopilot/internal/files"
-	"github.com/mhmhthegreat/gopilot/internal/keepalive"
-	"github.com/mhmhthegreat/gopilot/internal/monitor"
-	"github.com/mhmhthegreat/gopilot/internal/nginx"
-	"github.com/mhmhthegreat/gopilot/internal/notify"
-	"github.com/mhmhthegreat/gopilot/internal/provider"
-	"github.com/mhmhthegreat/gopilot/internal/scheduler"
-	"github.com/mhmhthegreat/gopilot/internal/security"
-	"github.com/mhmhthegreat/gopilot/internal/server"
-	"github.com/mhmhthegreat/gopilot/internal/server/hosts"
-	"github.com/mhmhthegreat/gopilot/internal/ssh"
-	"github.com/mhmhthegreat/gopilot/internal/ssl"
-	"github.com/mhmhthegreat/gopilot/internal/terminal"
-	"github.com/mhmhthegreat/gopilot/internal/vault"
-	"github.com/mhmhthegreat/gopilot/web"
+	"github.com/mrmhthegreat/gopilot/internal/agenthub"
+	"github.com/mrmhthegreat/gopilot/internal/auth"
+	"github.com/mrmhthegreat/gopilot/internal/backup"
+	"github.com/mrmhthegreat/gopilot/internal/ca"
+	"github.com/mrmhthegreat/gopilot/internal/config"
+	"github.com/mrmhthegreat/gopilot/internal/cron"
+	dbpkg "github.com/mrmhthegreat/gopilot/internal/database"
+	"github.com/mrmhthegreat/gopilot/internal/db"
+	"github.com/mrmhthegreat/gopilot/internal/deploy"
+	"github.com/mrmhthegreat/gopilot/internal/docker"
+	"github.com/mrmhthegreat/gopilot/internal/files"
+	"github.com/mrmhthegreat/gopilot/internal/keepalive"
+	"github.com/mrmhthegreat/gopilot/internal/monitor"
+	"github.com/mrmhthegreat/gopilot/internal/nginx"
+	"github.com/mrmhthegreat/gopilot/internal/notify"
+	"github.com/mrmhthegreat/gopilot/internal/provider"
+	"github.com/mrmhthegreat/gopilot/internal/scheduler"
+	"github.com/mrmhthegreat/gopilot/internal/security"
+	"github.com/mrmhthegreat/gopilot/internal/server"
+	"github.com/mrmhthegreat/gopilot/internal/server/hosts"
+	"github.com/mrmhthegreat/gopilot/internal/ssh"
+	"github.com/mrmhthegreat/gopilot/internal/ssl"
+	"github.com/mrmhthegreat/gopilot/internal/terminal"
+	"github.com/mrmhthegreat/gopilot/internal/vault"
+	"github.com/mrmhthegreat/gopilot/web"
 )
 
 func main() {
@@ -301,14 +301,31 @@ func run() error {
 			Type: notify.EventAlertCreated, ServerID: a.ServerID,
 			Message: a.Message, Severity: a.Severity,
 		})
+		// The scheduler reports offline servers itself. Sending can take
+		// seconds, so it must not hold up metric collection.
+		if a.Type != "server_offline" {
+			go func() {
+				var name string
+				if err := database.QueryRow(`SELECT name FROM servers WHERE id = ?`, a.ServerID).Scan(&name); err != nil {
+					logger.Error("alert: server name", "server", a.ServerID, "err", err)
+				}
+				notifySvc.NotifyAlert(name, a.Message)
+			}()
+		}
 	})
 	srv.SetBus(bus)
 	// Live build logs: every deploy step line is published on the bus so
 	// the UI's deploy log stream updates in real time over the existing
 	// notifications WebSocket (the REST log endpoint covers reconnects).
 	deploySvc.SetStepObserver(func(depID int64, line string) {
+		// The feed only reaches users with access to the event's server.
+		var serverID int64
+		if err := database.QueryRow(`SELECT p.server_id FROM deployments d JOIN projects p ON p.id = d.project_id WHERE d.id = ?`, depID).Scan(&serverID); err != nil {
+			logger.Error("deploy log event", "deployment", depID, "err", err)
+		}
 		bus.Publish(notify.Event{
 			Type:     notify.EventDeployStatus,
+			ServerID: serverID,
 			Message:  line,
 			Severity: "info",
 		})
@@ -322,6 +339,9 @@ func run() error {
 			evt = notify.EventServerOnline
 			sev = "info"
 			msg = fmt.Sprintf("Server %q is back online", serverName)
+			if err := monSvc.ResolveType(serverID, "server_offline"); err != nil {
+				logger.Error("resolve offline alert", "server", serverID, "err", err)
+			}
 		}
 		bus.Publish(notify.Event{Type: evt, ServerID: serverID, ServerName: serverName, Message: msg, Severity: sev})
 	})
@@ -619,6 +639,6 @@ func readAllOrEmpty(path string) []byte {
 func readPassphrase(prompt string) string {
 	fmt.Fprint(os.Stderr, prompt)
 	var s string
-	fmt.Scanln(&s)
+	_, _ = fmt.Scanln(&s)
 	return s
 }

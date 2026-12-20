@@ -1,103 +1,70 @@
-# GoPilot CLI Reference
+# Command line
 
-The `gopilot` CLI lets you manage your servers from the terminal. It stores an encrypted, scoped API token in the OS keyring (or an encrypted file fallback).
+`gopilot` manages your servers from a terminal. Download `gopilot-cli-*` from the [releases page](https://github.com/mrmhthegreat/gopilot/releases), or [build it from source](INSTALL.md#option-3-from-source).
 
-## Installation
-
-See [INSTALL.md](INSTALL.md).
-
-## Authentication
-
-### `gopilot login`
+## Log in
 
 ```bash
 gopilot login --master https://master.example.com:8443
 ```
 
-Prompts for:
-- Master URL (if not passed with `--master`)
-- Username
-- Password
-- 2FA code (if 2FA is enabled)
-
-On success, stores a scoped API token in the OS keyring. If no keyring is available, falls back to `~/.gopilot/token` (mode 0600), documented as obfuscation rather than strong protection.
-
-### `gopilot logout`
-
-Clears the stored token.
-
-### Environment variables
-
-- `GOPILOT_TOKEN` — API token (for CI/automation; documented as less safe because visible in `/proc`).
-- `GOPILOT_MASTER_URL` — Master URL.
-
-Precedence: `GOPILOT_TOKEN` env > OS keyring > file fallback.
-
-## Server management
-
-### `gopilot server list`
+The first time, the CLI shows the fingerprint of the Master's certificate authority. Compare it with the one on the Master:
 
 ```bash
-gopilot server list
+curl -k https://localhost:8443/api/master/fingerprint
 ```
 
-Lists all servers with their status.
+Type `yes` to trust it. The CLI then refuses to talk to any other machine at that address.
 
-### `gopilot server add`
+Your session is saved in `~/.gopilot`, readable only by you, and renewed while you use it. It ends after seven days without use, or with `gopilot logout`.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `gopilot login` | Log in to a Master |
+| `gopilot logout` | End the session and delete the saved token |
+| `gopilot me` | Show the current user |
+| `gopilot server list` | List your servers |
+| `gopilot server add` | Add a server and install the Agent |
+| `gopilot server use <name>` | Choose the default server for `server ssh` |
+| `gopilot server ssh [name]` | Open an SSH session with your own SSH key |
+| `gopilot server remove <name>` | Remove a server from GoPilot |
+
+Servers can be given by name or by id. Commands exit with a non-zero status when they fail, so they work in scripts.
+
+## Add a server
 
 ```bash
-gopilot server add --ip 203.0.113.10 --key ~/.ssh/id_rsa --name web-01 --port 22 --user root
+gopilot server add --ip 203.0.113.10 --key ~/.ssh/id_ed25519 --name web-01
 ```
 
-Adds an existing server via SSH. The Master connects, verifies the host key, installs the Agent, and creates an enrollment token. The bootstrap SSH key is deleted from the vault after the Agent is online (unless `--retain` is passed).
+| Flag | Default | Meaning |
+|---|---|---|
+| `--ip` | | Address of the server (required) |
+| `--name` | the address | Name in GoPilot |
+| `--key` | | SSH private key file. Without it, the CLI asks for a password. |
+| `--user` | `root` | SSH user |
+| `--port` | `22` | SSH port |
 
-### `gopilot server use <name|id>`
+The CLI shows the server's host key and waits for your confirmation before it installs anything. The key is sent to the Master for this one connection and is not stored.
 
-Sets the current server context for subsequent commands.
-
-### `gopilot server ssh <name|id>` (Admin-only)
-
-```bash
-gopilot server ssh web-01
-```
-
-Opens an SSH session to the server. The Master generates a temporary SSH key, asks the Agent to install its public key, returns the command + private key (shown once), and removes the key when the session ends. No long-lived root key is stored on the Master.
-
-**Admin-only** (matches the web terminal rule).
-
-### `gopilot server remove <name|id>` (Admin-only)
+## Remove a server
 
 ```bash
 gopilot server remove web-01 --confirm YES
 ```
 
-Removes a server. Requires `--confirm YES`. Also revokes the Agent's certificate.
+This revokes the Agent's certificate. It does not delete anything on the server.
 
-## Global flags
+## Use it in scripts
 
-- `--master <url>` — Master URL (overrides config).
-
-## Examples
+Create an [API token](OPERATIONS.md#api-tokens) and set two variables:
 
 ```bash
-# Log in.
-gopilot login --master https://master.example.com:8443
-
-# Add a server.
-gopilot server add --ip 203.0.113.10 --key ~/.ssh/id_rsa --name web-01
-
-# List servers.
+export GOPILOT_MASTER_URL=https://master.example.com:8443
+export GOPILOT_TOKEN=gp_tok_...
 gopilot server list
-
-# Set context.
-gopilot server use web-01
-
-# SSH (Admin-only).
-gopilot server ssh web-01
-
-# Remove (Admin-only, requires confirmation).
-gopilot server remove web-01 --confirm YES
-
-# Log out.
-gopilot logout
 ```
+
+`gopilot me` needs a login session and does not work with an API token.

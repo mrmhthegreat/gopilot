@@ -26,6 +26,18 @@
       <label><span>From address</span><input type="text" name="smtp_from" placeholder="gopilot@example.com"></label>
       <label class="checkbox-row"><input type="checkbox" name="smtp_tls" value="1"><span>Require STARTTLS</span></label>
 
+      <h3>Alerts</h3>
+      <label><span>Slack webhook URL</span><input type="password" name="alert_slack_webhook" autocomplete="off" placeholder="https://hooks.slack.com/services/..."></label>
+      <label><span>Telegram bot token</span><input type="password" name="alert_telegram_token" autocomplete="off"></label>
+      <label><span>Telegram chat ID</span><input type="text" name="alert_telegram_chat" autocomplete="off"></label>
+      <label><span>Email address (needs SMTP)</span><input type="email" name="alert_email" placeholder="ops@example.com"></label>
+
+      <h3>Security</h3>
+      <label class="checkbox-row"><input type="checkbox" name="require_2fa" value="1"><span>Require two-factor authentication for everyone</span></label>
+
+      <h3>Certificates</h3>
+      <label><span>Let's Encrypt account email</span><input type="email" name="ssl_acme_email" placeholder="you@example.com"></label>
+
       <div class="button-row">
         <button type="submit" class="btn btn-primary">Save</button>
       </div>

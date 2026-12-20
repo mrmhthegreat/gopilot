@@ -70,7 +70,7 @@ jobs:
           check-latest: true
       - uses: golangci/golangci-lint-action@v8
         with:
-          version: latest
+          version: v2.16.0
           args: --timeout=5m
 
   security:

@@ -23,6 +23,19 @@
     {{if .Sealed}}
     <div class="banner banner-warning">Vault is sealed. Enter the passphrase to unseal, or log in if already unsealed.</div>
     {{end}}
+    {{if .FirstRun}}
+    <form id="setupForm">
+      <p class="text-muted text-sm">Welcome. Create the first admin account. The setup token is in the file <code>setup-token</code> in the Master's data directory.</p>
+      <label for="setup-token">Setup token</label>
+      <input id="setup-token" name="setup_token" required autocomplete="off" autofocus>
+      <label for="setup-username">Username</label>
+      <input id="setup-username" name="username" required autocomplete="username">
+      <label for="setup-password">Password</label>
+      <input id="setup-password" name="password" type="password" required minlength="8" autocomplete="new-password" aria-describedby="setup-password-note">
+      <div id="setup-password-note" class="text-muted text-sm">At least 8 characters.</div>
+      <button type="submit" id="setup-submit" class="btn btn-primary w-full mt-4">Create admin</button>
+    </form>
+    {{else}}
     <form id="loginForm">
       <label for="username">Username</label>
       <input id="username" name="username" required autocomplete="username" autofocus>
@@ -32,6 +45,7 @@
       <input id="totp" name="totp" inputmode="numeric" autocomplete="one-time-code">
       <button type="submit" id="login-submit" class="btn btn-primary w-full mt-4">Log in</button>
     </form>
+    {{end}}
     <div id="result" class="mt-2"></div>
   </div>
 </div>
@@ -44,7 +58,21 @@
     el.hidden = false;
   }
 })();
-document.getElementById('loginForm').addEventListener('submit', async (e) => {
+const setupForm = document.getElementById('setupForm');
+if (setupForm) setupForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = setupForm.elements;
+  const btn = document.getElementById('setup-submit');
+  GoPilot.setLoading(btn, true);
+  const login = { username: f.username.value, password: f.password.value };
+  let r = await GoPilot.api('POST', '/api/auth/register', { ...login, setup_token: f.setup_token.value.trim() });
+  if (r.ok) r = await GoPilot.api('POST', '/api/auth/login', login);
+  if (r.ok) { location.href = '/dashboard'; return; }
+  GoPilot.toast('error', r.data?.error?.message || 'Could not create the account');
+  GoPilot.setLoading(btn, false);
+});
+const loginForm = document.getElementById('loginForm');
+if (loginForm) loginForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.target;
   const submitBtn = document.getElementById('login-submit');

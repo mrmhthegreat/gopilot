@@ -37,7 +37,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mhmhthegreat/gopilot/internal/ca"
+	"github.com/mrmhthegreat/gopilot/internal/ca"
 )
 
 // signTestClientCert signs a client cert for pub with the given CN and TTL,

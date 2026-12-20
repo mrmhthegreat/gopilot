@@ -1,6 +1,6 @@
 // Package terminal implements the Admin-only web terminal.
 //
-// Design (see docs/THREAT_MODEL.md section 6.3, R1, and docs/ARCHITECTURE.md
+// Design (see docs/THREAT_MODEL.md, R1, and docs/ARCHITECTURE.md
 // section 8.4):
 //
 //   - Admin-only. OFF by default (requires allow_web_terminal = true in settings).

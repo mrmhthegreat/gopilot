@@ -5,50 +5,49 @@
 ## Zero data collection
 
 - **No telemetry.** GoPilot never sends usage data, crash reports, or analytics to any server.
-- **No tracking.** No cookies, no tracking pixels, no fingerprinting.
+- **No tracking.** The only cookies are the ones that keep you logged in.
 - **No phone-home.** The Master and Agent do not contact any external service except:
-  - Cloud provider APIs (Hetzner, DigitalOcean, Vultr) — only when you explicitly create a server from a provider, using your vault-stored token.
-  - Docker Hub — only when you explicitly pull a private image, using your vault-stored credentials.
-  - Let's Encrypt — only when you explicitly request a certificate.
-  - Your configured alert channels (email/Telegram) — only when an alert fires.
+  - Your Git host and package registries: when you deploy a project.
+  - Docker registries: when you run or scan an image.
+  - Let's Encrypt: when you request a certificate, and to renew it.
+  - Your alert channels (email, Slack, Telegram): when an alert fires.
 
 ## Where your data lives
 
 All GoPilot data lives on **your** Master host:
 
-- **Main database** (SQLite or PostgreSQL) — users, servers, projects, audit journal, vault entries (encrypted).
-- **Metrics database** (separate SQLite file) — time-series metrics.
-- **Vault** — secrets encrypted with AES-256-GCM, master key derived from your passphrase (Argon2id). The master key is in memory only when the vault is unsealed.
-- **Agent data** — each Agent stores its own private key, client cert, and nonce store locally on the managed server. The Master never holds an Agent's private key.
+- **Database** (SQLite): users, servers, projects, audit log, metrics and encrypted secrets.
+- **Vault**: secrets encrypted with AES-256-GCM, master key derived from your passphrase (Argon2id). The master key is in memory only when the vault is unsealed.
+- **Agent data**: each Agent stores its own private key, client cert, and nonce store locally on the managed server. The Master never holds an Agent's private key.
 
 ## What GoPilot stores
 
 - Your username and password hash (Argon2id).
 - Your 2FA TOTP secret (encrypted at rest).
 - Server connection details (IP, SSH port, host key fingerprint).
-- Project configurations (runtime, source URL, env vars — env vars are vault-encrypted).
+- Project configurations (runtime, source URL, env vars: env vars are vault-encrypted).
 - Audit journal entries (who, when, what, which server, source IP, result).
-- Metrics (CPU, RAM, disk, network, load — operational data, no personal data).
+- Metrics (CPU, RAM, disk, network, load: operational data, no personal data).
 
 ## What GoPilot does NOT store
 
-- Your vault passphrase (it's only used to derive the master key; never stored).
+- Your vault passphrase (it's only used to derive the encryption key).
 - Agent private keys (they never leave the managed server).
-- Your SSH private keys (the bootstrap key is deleted after Agent install by default).
+- Your SSH private keys (they are used once to install the Agent).
 - Any data about you or your usage patterns beyond what's listed above.
 
 ## Logs
 
 GoPilot logs to stdout (Master) and stderr (Agent). Logs include:
-- Request logs (method, path, status, duration, IP) — no request bodies.
+- Request logs (method, path, status, duration, IP): no request bodies.
 - Audit events (who, what, server, result).
 - Error messages.
 
-**Secrets are never logged.** The masking slog handler redacts any field named `password`, `token`, `secret`, `key`, `credential`, etc.
+**Secrets are never logged.** Fields such as passwords, tokens and keys are removed before a line is written.
 
 ## Backups
 
-Backups are encrypted with age or AES-256-GCM (you choose). The encryption key is in the vault. GoPilot cannot decrypt your backups without the vault master key.
+Backups are encrypted with AES-256-GCM by default and stay on the server they came from. The key is in the Master's vault.
 
 ## Your responsibilities
 

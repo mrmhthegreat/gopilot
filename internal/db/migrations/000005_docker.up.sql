@@ -1,6 +1,6 @@
 -- 000005_docker.up.sql
 -- Docker project settings and per-server Docker Hub credentials (M5).
--- See docs/DATA_MODEL.md sections 2.22 and 2.23.
+-- See internal/db/migrations
 
 CREATE TABLE docker_projects (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,

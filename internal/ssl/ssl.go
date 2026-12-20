@@ -1,6 +1,6 @@
 // Package ssl implements the SSL certificate manager.
 //
-// Design (see docs/ARCHITECTURE.md and docs/THREAT_MODEL.md section 5.7):
+// Design (see docs/ARCHITECTURE.md and docs/THREAT_MODEL.md):
 //   - 1-click Certbot: the Agent runs `certbot certonly --webroot -w
 //     /var/www/html -d <domain>` (or --standalone). The cert paths are
 //     stored in the DB.
@@ -15,7 +15,7 @@
 //
 // Certbot HTTP-01 requires a publicly reachable port 80 on the managed
 // server (not the Master). This is fine — the managed server has its own
-// Nginx on :80. See docs/THREAT_MODEL.md section 5.7 (R-certbot fix).
+// Nginx on :80. See docs/THREAT_MODEL.md (R-certbot fix).
 package ssl
 
 import (

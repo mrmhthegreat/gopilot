@@ -20,10 +20,14 @@ import (
 	"os/user"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 
 	"golang.org/x/crypto/ssh"
 )
+
+// deployKeyFile briefly holds a project's SSH deploy key during a clone.
+const deployKeyFile = ".gopilot_deploy_key"
 
 // gitClone clones a repo into a destination directory.
 //
@@ -78,24 +82,24 @@ func (e *Executor) gitClone(ctx context.Context, params map[string]any) (any, er
 	keyPath := ""
 	if deployKey != "" {
 		root := filepath.Dir(filepath.Dir(dest)) // <root>/releases/<rel> -> <root>
-		keyPath = filepath.Join(root, ".gopilot_deploy_key")
-		if err := validatePath(keyPath); err != nil {
+		keyPath = filepath.Join(root, deployKeyFile)
+		if err := validateManagedPath(keyPath); err != nil {
 			return nil, fmt.Errorf("deploy key path: %w", err)
 		}
 		if err := os.WriteFile(keyPath, []byte(deployKey), 0600); err != nil {
 			return nil, fmt.Errorf("write deploy key: %w", err)
 		}
+		// Remove the key when the clone ends, also when it fails.
+		defer os.Remove(keyPath)
 		_, _ = runCommand(ctx, "chown", systemUser, keyPath)
 	}
 
-	args := []string{"clone", "--depth", "1"}
+	args := []string{"clone"}
+	if commit == "" {
+		args = append(args, "--depth", "1") // an older commit needs the history
+	}
 	if branch != "" {
 		args = append(args, "--branch", branch)
-	}
-	if commit != "" {
-		// A shallow clone of a single branch may not contain an arbitrary
-		// older commit; --no-single-branch keeps other refs fetchable.
-		args = append(args, "--no-single-branch")
 	}
 	args = append(args, url, dest)
 
@@ -113,10 +117,6 @@ func (e *Executor) gitClone(ctx context.Context, params map[string]any) (any, er
 			return nil, fmt.Errorf("git.checkout %s: %w: %s", commit, err, out2)
 		}
 	}
-	// Remove the key again so it does not linger on disk between deploys.
-	if keyPath != "" {
-		_ = os.Remove(keyPath)
-	}
 	return map[string]any{"output": out, "dest": dest}, nil
 }
 
@@ -132,15 +132,16 @@ func (e *Executor) pipInstall(ctx context.Context, params map[string]any) (any, 
 	if version != "" {
 		pythonBin = "python" + version
 	}
-	// Create the venv.
-	if _, err := runCommand(ctx, pythonBin, "-m", "venv", venvPath); err != nil {
-		return nil, fmt.Errorf("venv create: %w", err)
+	// Create the venv as the project user, who then installs into it.
+	systemUser := getString(params, "system_user")
+	if out, err := e.runSandboxed(ctx, pythonBin, []string{"-m", "venv", venvPath}, filepath.Dir(venvPath), systemUser); err != nil {
+		return nil, fmt.Errorf("venv create: %w: %s", err, lastLines(out))
 	}
 	pip := filepath.Join(venvPath, "bin", "pip")
 	if requirementsPath != "" {
-		out, err := runCommand(ctx, pip, "install", "-r", requirementsPath)
+		out, err := e.runSandboxed(ctx, pip, []string{"install", "-r", requirementsPath}, filepath.Dir(venvPath), systemUser)
 		if err != nil {
-			return nil, fmt.Errorf("pip install: %w", err)
+			return nil, fmt.Errorf("pip install: %w: %s", err, lastLines(out))
 		}
 		return map[string]any{"output": out}, nil
 	}
@@ -159,7 +160,7 @@ func (e *Executor) npmInstall(ctx context.Context, params map[string]any) (any, 
 	}
 	out, err := e.runSandboxed(ctx, pkgManager, []string{"install", "--prefix", path}, path, getString(params, "system_user"))
 	if err != nil {
-		return nil, fmt.Errorf("npm install: %w", err)
+		return nil, fmt.Errorf("npm install: %w: %s", err, lastLines(out))
 	}
 	return map[string]any{"output": out}, nil
 }
@@ -178,9 +179,13 @@ func (e *Executor) npmBuild(ctx context.Context, params map[string]any) (any, er
 	if pkgManager != "npm" && pkgManager != "pnpm" && pkgManager != "yarn" {
 		pkgManager = "npm"
 	}
-	out, err := e.runSandboxed(ctx, pkgManager, []string{"run", script, "--prefix", path}, path, getString(params, "system_user"))
+	args := []string{"run", script, "--prefix", path}
+	if pkgManager != "yarn" {
+		args = append(args, "--if-present") // plain JavaScript apps have no build step
+	}
+	out, err := e.runSandboxed(ctx, pkgManager, args, path, getString(params, "system_user"))
 	if err != nil {
-		return nil, fmt.Errorf("npm build: %w", err)
+		return nil, fmt.Errorf("npm build: %w: %s", err, lastLines(out))
 	}
 	return map[string]any{"output": out}, nil
 }
@@ -198,7 +203,7 @@ func (e *Executor) cargoBuild(ctx context.Context, params map[string]any) (any, 
 	}
 	out, err := e.runSandboxed(ctx, "cargo", args, path, getString(params, "system_user"))
 	if err != nil {
-		return nil, fmt.Errorf("cargo build: %w", err)
+		return nil, fmt.Errorf("cargo build: %w: %s", err, lastLines(out))
 	}
 	return map[string]any{"output": out}, nil
 }
@@ -216,7 +221,7 @@ func (e *Executor) goBuild(ctx context.Context, params map[string]any) (any, err
 	args := []string{"build", "-o", output, "."}
 	out, err := e.runSandboxed(ctx, "go", args, path, getString(params, "system_user"))
 	if err != nil {
-		return nil, fmt.Errorf("go build: %w", err)
+		return nil, fmt.Errorf("go build: %w: %s", err, lastLines(out))
 	}
 	return map[string]any{"output": out, "binary": output}, nil
 }
@@ -229,7 +234,7 @@ func (e *Executor) composerInstall(ctx context.Context, params map[string]any) (
 	}
 	out, err := e.runSandboxed(ctx, "composer", []string{"install", "--no-dev", "--optimize-autoloader", "--working-dir", path}, path, getString(params, "system_user"))
 	if err != nil {
-		return nil, fmt.Errorf("composer install: %w", err)
+		return nil, fmt.Errorf("composer install: %w: %s", err, lastLines(out))
 	}
 	return map[string]any{"output": out}, nil
 }
@@ -249,38 +254,17 @@ func (e *Executor) composerInstall(ctx context.Context, params map[string]any) (
 // Setpgid + Pdeathsig ensure the build process and its children are killed
 // if the agent dies, so a crashed agent does not leave orphan build processes
 // holding file descriptors or chewing CPU.
-// runSandboxedEnv is runSandboxed with extra environment entries
-// (e.g. GIT_SSH_COMMAND for deploy keys). The entries are appended to the
-// agent's own environment; only the sandbox user's identity differs.
-func (e *Executor) runSandboxedEnv(ctx context.Context, name string, args []string, dir string, systemUser string, extraEnv []string) (string, error) {
-	if systemUser == "" {
-		return "", fmt.Errorf("sandbox: no system_user supplied; refusing to run %q as root (create the per-project user via systemd.add-user first)", name)
-	}
-	u, err := user.Lookup(systemUser)
-	if err != nil {
-		return "", fmt.Errorf("sandbox: system user %q does not exist; refusing to run as root: %w", systemUser, err)
-	}
-	uid, err := strconv.ParseUint(u.Uid, 10, 32)
-	if err != nil {
-		return "", fmt.Errorf("sandbox: system user %q has non-numeric UID %q; refusing to run as root", systemUser, u.Uid)
-	}
-	gid, err := strconv.ParseUint(u.Gid, 10, 32)
-	if err != nil {
-		return "", fmt.Errorf("sandbox: system user %q has non-numeric GID %q; refusing to run as root", systemUser, u.Gid)
-	}
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), extraEnv...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Setpgid:    true,
-		Pdeathsig:  syscall.SIGKILL,
-		Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)},
-	}
-	out, err := cmd.CombinedOutput()
-	return string(out), err
+//
+// The build gets a small, fixed environment instead of the agent's own, which
+// could leak the agent's settings to untrusted code, and a private HOME: npm,
+// go, cargo and composer all need a writable one for their caches.
+func (e *Executor) runSandboxed(ctx context.Context, name string, args []string, dir string, systemUser string) (string, error) {
+	return e.runSandboxedEnv(ctx, name, args, dir, systemUser, nil)
 }
 
-func (e *Executor) runSandboxed(ctx context.Context, name string, args []string, dir string, systemUser string) (string, error) {
+// runSandboxedEnv is runSandboxed with extra environment entries
+// (e.g. GIT_SSH_COMMAND for deploy keys).
+func (e *Executor) runSandboxedEnv(ctx context.Context, name string, args []string, dir string, systemUser string, extraEnv []string) (string, error) {
 	if systemUser == "" {
 		return "", fmt.Errorf("sandbox: no system_user supplied; refusing to run %q as root (create the per-project user via systemd.add-user first)", name)
 	}
@@ -296,8 +280,13 @@ func (e *Executor) runSandboxed(ctx context.Context, name string, args []string,
 	if err != nil {
 		return "", fmt.Errorf("sandbox: system user %q has non-numeric GID %q; refusing to run as root", systemUser, u.Gid)
 	}
+	home, err := buildHome(u.Username, int(uid), int(gid))
+	if err != nil {
+		return "", fmt.Errorf("sandbox: %w", err)
+	}
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
+	cmd.Env = append(sandboxEnv(home), extraEnv...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		Setpgid:    true,            // put in a new process group for cleanup
 		Pdeathsig:  syscall.SIGKILL, // kill if the Agent dies
@@ -305,4 +294,44 @@ func (e *Executor) runSandboxed(ctx context.Context, name string, args []string,
 	}
 	out, err := cmd.CombinedOutput()
 	return string(out), err
+}
+
+// buildHomeRoot holds one private home directory per project user.
+var buildHomeRoot = "/var/cache/gopilot-builds"
+
+func buildHome(username string, uid, gid int) (string, error) {
+	if err := os.MkdirAll(buildHomeRoot, 0755); err != nil {
+		return "", fmt.Errorf("build home: %w", err)
+	}
+	home := filepath.Join(buildHomeRoot, username)
+	if err := os.Mkdir(home, 0700); err != nil && !os.IsExist(err) {
+		return "", fmt.Errorf("build home: %w", err)
+	}
+	if err := os.Lchown(home, uid, gid); err != nil {
+		return "", fmt.Errorf("build home: %w", err)
+	}
+	return home, nil
+}
+
+// sandboxEnv returns the environment for build commands: only harmless
+// variables are taken over from the agent.
+func sandboxEnv(home string) []string {
+	env := []string{"HOME=" + home}
+	for _, key := range []string{"PATH", "LANG", "LC_ALL", "TZ", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"} {
+		if v, ok := os.LookupEnv(key); ok {
+			env = append(env, key+"="+v)
+		}
+	}
+	return env
+}
+
+// lastLines shortens tool output for an error message; the end of a build log
+// is where the reason is.
+func lastLines(out string) string {
+	const max = 2000
+	out = strings.TrimSpace(out)
+	if len(out) > max {
+		return "..." + out[len(out)-max:]
+	}
+	return out
 }

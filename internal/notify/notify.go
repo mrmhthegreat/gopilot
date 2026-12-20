@@ -17,12 +17,15 @@ import (
 	"crypto/tls"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/smtp"
+	neturl "net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -67,10 +70,11 @@ func (n *SMTPNotifier) SendEmail(to, subject, body string) error {
 	}
 	addr := net.JoinHostPort(n.cfg.Host, fmt.Sprintf("%d", n.cfg.Port))
 	// Build RFC 5322 message. We use \r\n per spec and a single From/To/Subject.
+	header := strings.NewReplacer("\r", " ", "\n", " ") // no header injection
 	msg := strings.Join([]string{
-		"From: " + n.cfg.From,
-		"To: " + to,
-		"Subject: " + subject,
+		"From: " + header.Replace(n.cfg.From),
+		"To: " + header.Replace(to),
+		"Subject: " + header.Replace(subject),
 		"MIME-Version: 1.0",
 		"Content-Type: text/plain; charset=UTF-8",
 		"Date: " + time.Now().Format(time.RFC1123Z),
@@ -94,7 +98,7 @@ func (n *SMTPNotifier) SendEmail(to, subject, body string) error {
 		return fmt.Errorf("notify: helo: %w", err)
 	}
 	if ok, _ := client.Extension("STARTTLS"); ok {
-		if err := client.StartTLS(&tls.Config{ServerName: n.cfg.Host}); err != nil {
+		if err := client.StartTLS(&tls.Config{ServerName: n.cfg.Host, MinVersion: tls.VersionTLS12}); err != nil {
 			if n.cfg.TLS {
 				return fmt.Errorf("notify: starttls required but failed: %w", err)
 			}
@@ -160,8 +164,10 @@ func truncStr(s string, n int) string {
 //
 // If smtp_host is empty, the Service falls back to ConsoleNotifier.
 type Service struct {
-	db     *sql.DB
-	log    *slog.Logger
+	db  *sql.DB
+	log *slog.Logger
+
+	mu     sync.Mutex // guards notify
 	notify Notifier
 }
 
@@ -176,11 +182,17 @@ func NewService(db *sql.DB, log *slog.Logger) *Service {
 }
 
 // SetNotifier overrides the auto-resolved notifier (used by tests).
-func (s *Service) SetNotifier(n Notifier) { s.notify = n }
+func (s *Service) SetNotifier(n Notifier) {
+	s.mu.Lock()
+	s.notify = n
+	s.mu.Unlock()
+}
 
 // notifier returns the active Notifier, building one from settings on first
 // use. If SMTP isn't configured, returns a ConsoleNotifier.
 func (s *Service) notifier() Notifier {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.notify != nil {
 		return s.notify
 	}
@@ -371,8 +383,18 @@ func (s *Service) SaveConfig(cfg EmailConfig) error {
 		}
 	}
 	// Invalidate the cached notifier so the next send picks up the new config.
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.Reload()
+	return nil
+}
+
+// Reload makes the next email read the SMTP settings again.
+func (s *Service) Reload() {
+	s.mu.Lock()
 	s.notify = nil
-	return tx.Commit()
+	s.mu.Unlock()
 }
 
 // LoadConfig exposes the current SMTP config (password masked) for the UI.
@@ -418,25 +440,16 @@ func (s *Service) NotifyAlert(serverName, message string) {
 		_ = s.db.QueryRow(`SELECT value FROM settings WHERE key = ?`, key).Scan(&v)
 		return v
 	}
-	// Slack.
+	text := fmt.Sprintf("[%s] %s", serverName, message)
 	if hook := row("alert_slack_webhook"); hook != "" {
-		payload := fmt.Sprintf(`{"text": %q}`, fmt.Sprintf("[%s] %s", serverName, message))
-		if resp, err := http.Post(hook, "application/json", bytes.NewBufferString(payload)); err != nil { // #nosec G107 -- admin-configured Slack webhook URL from settings
+		if err := postJSON(hook, map[string]string{"text": text}); err != nil {
 			s.log.Error("slack alert", "err", err)
-		} else {
-			resp.Body.Close()
 		}
 	}
-	// Telegram.
-	if token := row("alert_telegram_token"); token != "" {
-		if chat := row("alert_telegram_chat"); chat != "" {
-			url := "https://api.telegram.org/bot" + token + "/sendMessage"
-			payload := fmt.Sprintf(`{"chat_id": %q, "text": %q}`, chat, fmt.Sprintf("[%s] %s", serverName, message))
-			if resp, err := http.Post(url, "application/json", bytes.NewBufferString(payload)); err != nil { // #nosec G107 -- admin-configured Telegram bot URL from settings
-				s.log.Error("telegram alert", "err", err)
-			} else {
-				resp.Body.Close()
-			}
+	if token, chat := row("alert_telegram_token"), row("alert_telegram_chat"); token != "" && chat != "" {
+		url := "https://api.telegram.org/bot" + token + "/sendMessage"
+		if err := postJSON(url, map[string]string{"chat_id": chat, "text": text}); err != nil {
+			s.log.Error("telegram alert", "err", err)
 		}
 	}
 	// Email (reuse the existing queue machinery).
@@ -449,4 +462,28 @@ func (s *Service) NotifyAlert(serverName, message string) {
 		subject := fmt.Sprintf("[GoPilot] Alert: %s", serverName)
 		s.enqueue(rcpt, subject, message)
 	}
+}
+
+var alertClient = &http.Client{Timeout: 15 * time.Second}
+
+// postJSON sends an alert to an admin-configured webhook. Slack and Telegram
+// URLs contain a secret, so the URL is removed from returned errors.
+func postJSON(target string, body any) error {
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	resp, err := alertClient.Post(target, "application/json", bytes.NewReader(payload)) // #nosec G107 -- admin-configured alert URL from settings
+	if err != nil {
+		var urlErr *neturl.Error
+		if errors.As(err, &urlErr) {
+			return urlErr.Err
+		}
+		return errors.New("request failed")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("the service answered with HTTP %d", resp.StatusCode)
+	}
+	return nil
 }

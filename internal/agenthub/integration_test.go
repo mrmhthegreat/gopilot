@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mhmhthegreat/gopilot/internal/proto"
+	"github.com/mrmhthegreat/gopilot/internal/proto"
 )
 
 // TestIntegration_CommandSignVerifyExecute verifies the full command flow.

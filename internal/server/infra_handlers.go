@@ -22,15 +22,15 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/mhmhthegreat/gopilot/internal/auth"
-	"github.com/mhmhthegreat/gopilot/internal/backup"
-	"github.com/mhmhthegreat/gopilot/internal/cron"
-	"github.com/mhmhthegreat/gopilot/internal/database"
-	"github.com/mhmhthegreat/gopilot/internal/docker"
-	"github.com/mhmhthegreat/gopilot/internal/files"
-	"github.com/mhmhthegreat/gopilot/internal/monitor"
-	"github.com/mhmhthegreat/gopilot/internal/security"
-	"github.com/mhmhthegreat/gopilot/web"
+	"github.com/mrmhthegreat/gopilot/internal/auth"
+	"github.com/mrmhthegreat/gopilot/internal/backup"
+	"github.com/mrmhthegreat/gopilot/internal/cron"
+	"github.com/mrmhthegreat/gopilot/internal/database"
+	"github.com/mrmhthegreat/gopilot/internal/docker"
+	"github.com/mrmhthegreat/gopilot/internal/files"
+	"github.com/mrmhthegreat/gopilot/internal/monitor"
+	"github.com/mrmhthegreat/gopilot/internal/security"
+	"github.com/mrmhthegreat/gopilot/web"
 )
 
 // SetInfraServices wires the infrastructure services.
@@ -82,7 +82,7 @@ func (s *Server) serverIDForBackup(backupID int64) (int64, bool) {
 	err := s.db.QueryRow(`SELECT server_id FROM backups WHERE id = ?`, backupID).Scan(&sid)
 	if err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
-			s.log.Error("AUTH-7: backup ownership lookup", "backup", backupID, "err", err)
+			s.log.Error("backup ownership lookup", "backup", backupID, "err", err)
 		}
 		return -1, false
 	}
@@ -97,7 +97,7 @@ func (s *Server) backupFileBelongsToBackup(fileID, backupID int64) bool {
 	err := s.db.QueryRow(`SELECT 1 FROM backup_files WHERE id = ? AND backup_id = ?`, fileID, backupID).Scan(&one)
 	if err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
-			s.log.Error("AUTH-8: backup_file ownership lookup", "file", fileID, "backup", backupID, "err", err)
+			s.log.Error("backup_file ownership lookup", "file", fileID, "backup", backupID, "err", err)
 		}
 		return false
 	}
@@ -112,7 +112,7 @@ func (s *Server) serverIDForAlert(alertID int64) (int64, bool) {
 	err := s.db.QueryRow(`SELECT server_id FROM alerts WHERE id = ?`, alertID).Scan(&sid)
 	if err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
-			s.log.Error("AUTH-9: alert ownership lookup", "alert", alertID, "err", err)
+			s.log.Error("alert ownership lookup", "alert", alertID, "err", err)
 		}
 		return -1, false
 	}
@@ -126,7 +126,7 @@ func (s *Server) serverIDForCronJob(jobID int64) (int64, bool) {
 	err := s.db.QueryRow(`SELECT server_id FROM cron_jobs WHERE id = ?`, jobID).Scan(&sid)
 	if err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
-			s.log.Error("AUTH-10: cron job ownership lookup", "job", jobID, "err", err)
+			s.log.Error("cron job ownership lookup", "job", jobID, "err", err)
 		}
 		return -1, false
 	}
@@ -140,7 +140,7 @@ func (s *Server) serverIDForDatabase(dbID int64) (int64, bool) {
 	err := s.db.QueryRow(`SELECT server_id FROM databases WHERE id = ?`, dbID).Scan(&sid)
 	if err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
-			s.log.Error("AUTH-11: database ownership lookup", "db", dbID, "err", err)
+			s.log.Error("database ownership lookup", "db", dbID, "err", err)
 		}
 		return -1, false
 	}
@@ -154,7 +154,7 @@ func (s *Server) serverIDForDatabase(dbID int64) (int64, bool) {
 // <area>:read on the group and <area>:write on writes.
 func (s *Server) registerInfraRoutes(r *gin.Engine) {
 	// --- Docker ---
-	dockerGroup := r.Group("/api/servers/:id/docker", s.requireAuth(), s.requireServerAccess(), s.requireScope("docker:read"))
+	dockerGroup := r.Group("/api/servers/:id/docker", s.requireAuth(), s.requireServerAccess(), s.requireScope("docker:read"), s.requireProjectOnServer())
 	dockerGroup.GET("/settings", s.handleDockerSettingsGet)
 	dockerGroup.PUT("/settings", s.requireScope("docker:write"), s.requireServerRole(auth.RoleAdmin), s.handleDockerSettingsSave)
 	dockerGroup.POST("/projects/:projectId/run", s.requireScope("docker:write"), s.requireServerRole(auth.RoleAdmin, auth.RoleDeveloper), s.handleDockerRun)
@@ -237,32 +237,32 @@ func (s *Server) registerInfraRoutes(r *gin.Engine) {
 
 func (s *Server) handleMonitorPage(c *gin.Context) {
 	data := web.PageData{Title: "Monitor", Active: "monitor", Page: "monitor.html", Username: c.GetString("username"), Role: c.GetString("role"), CSRFToken: s.csrfTokenForRequest(c), Nonce: c.GetString("csp_nonce"), ServerID: c.Param("id")}
-	s.renderer.RenderPageWithLayout(c.Writer, data)
+	s.renderPage(c, data)
 }
 
 func (s *Server) handleFilesPage(c *gin.Context) {
 	data := web.PageData{Title: "Files", Active: "files", Page: "files.html", Username: c.GetString("username"), Role: c.GetString("role"), CSRFToken: s.csrfTokenForRequest(c), Nonce: c.GetString("csp_nonce"), ServerID: c.Param("id")}
-	s.renderer.RenderPageWithLayout(c.Writer, data)
+	s.renderPage(c, data)
 }
 
 func (s *Server) handleBackupsPage(c *gin.Context) {
 	data := web.PageData{Title: "Backups", Active: "backups", Page: "backups.html", Username: c.GetString("username"), Role: c.GetString("role"), CSRFToken: s.csrfTokenForRequest(c), Nonce: c.GetString("csp_nonce"), ServerID: c.Param("id")}
-	s.renderer.RenderPageWithLayout(c.Writer, data)
+	s.renderPage(c, data)
 }
 
 func (s *Server) handleCronPage(c *gin.Context) {
 	data := web.PageData{Title: "Cron Jobs", Active: "cron", Page: "cron.html", Username: c.GetString("username"), Role: c.GetString("role"), CSRFToken: s.csrfTokenForRequest(c), Nonce: c.GetString("csp_nonce"), ServerID: c.Param("id")}
-	s.renderer.RenderPageWithLayout(c.Writer, data)
+	s.renderPage(c, data)
 }
 
 func (s *Server) handleDatabasesPage(c *gin.Context) {
 	data := web.PageData{Title: "Databases", Active: "databases", Page: "databases.html", Username: c.GetString("username"), Role: c.GetString("role"), CSRFToken: s.csrfTokenForRequest(c), Nonce: c.GetString("csp_nonce"), ServerID: c.Param("id")}
-	s.renderer.RenderPageWithLayout(c.Writer, data)
+	s.renderPage(c, data)
 }
 
 func (s *Server) handleSecurityPage(c *gin.Context) {
 	data := web.PageData{Title: "Security", Active: "security", Page: "security.html", Username: c.GetString("username"), Role: c.GetString("role"), CSRFToken: s.csrfTokenForRequest(c), Nonce: c.GetString("csp_nonce"), ServerID: c.Param("id")}
-	s.renderer.RenderPageWithLayout(c.Writer, data)
+	s.renderPage(c, data)
 }
 
 // --- Docker ---
@@ -403,7 +403,7 @@ func (s *Server) handleDBCreateInstance(c *gin.Context) {
 		return
 	}
 	if ownerSid != sid {
-		s.log.Warn("AUTH-11: db/server mismatch", "url_sid", sid, "db_owner", ownerSid, "db", dbID)
+		s.log.Warn("db/server mismatch", "url_sid", sid, "db_owner", ownerSid, "db", dbID)
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "not_found", "message": "database not found"}})
 		return
 	}
@@ -446,7 +446,7 @@ func (s *Server) handleDBDelete(c *gin.Context) {
 		return
 	}
 	if ownerSid != sid {
-		s.log.Warn("AUTH-11: db/server mismatch on delete", "url_sid", sid, "db_owner", ownerSid, "db", dbID)
+		s.log.Warn("db/server mismatch on delete", "url_sid", sid, "db_owner", ownerSid, "db", dbID)
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "not_found", "message": "database not found"}})
 		return
 	}
@@ -581,6 +581,19 @@ func (s *Server) handleBackupList(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "internal_error", "message": "failed to list backups"}})
 		return
 	}
+	ids, all, err := s.accessibleServers(c)
+	if err != nil {
+		s.log.Error("backup list acl", "err", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "internal_error", "message": "failed to list backups"}})
+		return
+	}
+	visible := make([]backup.Backup, 0, len(backups))
+	for _, b := range backups {
+		if all || ids[b.ServerID] {
+			visible = append(visible, b)
+		}
+	}
+	backups = visible
 	// G105: pagination (in-memory slice).
 	offset, limit := paginate(c, paginateDefaultPerPage, paginateMaxPerPage)
 	total := len(backups)
@@ -646,7 +659,10 @@ func (s *Server) handleBackupRun(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "not_found", "message": "backup not found"}})
 		return
 	}
-	s.log.Info("AUTH-7: backup run", "backup", bid, "server", ownerSid, "user", c.GetInt64("user_id"))
+	if !s.canAccessServer(c, ownerSid) {
+		return
+	}
+	s.log.Info("backup run", "backup", bid, "server", ownerSid, "user", c.GetInt64("user_id"))
 	file, err := s.backup.Run(bid)
 	if err != nil {
 		s.log.Error("backup run", "err", err, "backup", bid)
@@ -669,7 +685,7 @@ func (s *Server) handleBackupRestore(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "not_found", "message": "backup not found"}})
 		return
 	}
-	s.log.Info("AUTH-7: backup restore", "backup", bid, "server", ownerSid, "user", c.GetInt64("user_id"))
+	s.log.Info("backup restore", "backup", bid, "server", ownerSid, "user", c.GetInt64("user_id"))
 	var body struct {
 		FileID  int64  `json:"file_id" binding:"required"`
 		Confirm string `json:"confirm" binding:"required"`
@@ -682,7 +698,7 @@ func (s *Server) handleBackupRestore(c *gin.Context) {
 	// table doesn't exist (very old install), the SELECT returns an error;
 	// we log a warning and proceed rather than blocking restore entirely.
 	if !s.backupFileBelongsToBackup(body.FileID, bid) {
-		s.log.Warn("AUTH-8: file does not belong to backup (or table missing)", "file", body.FileID, "backup", bid)
+		s.log.Warn("file does not belong to backup (or table missing)", "file", body.FileID, "backup", bid)
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "not_found", "message": "backup file not found"}})
 		return
 	}
@@ -714,6 +730,14 @@ func (s *Server) handleBackupTestRestore(c *gin.Context) {
 	if !ok {
 		return
 	}
+	ownerSid, found := s.serverIDForBackup(backupID)
+	if !found {
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "not_found", "message": "backup not found"}})
+		return
+	}
+	if !s.canAccessServer(c, ownerSid) {
+		return
+	}
 	if !s.backupFileBelongsToBackup(fileID, backupID) {
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "not_found", "message": "file does not belong to this backup"}})
 		return
@@ -723,7 +747,7 @@ func (s *Server) handleBackupTestRestore(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "test_restore_failed", "message": err.Error()}})
 		return
 	}
-	s.auditEvent(c, "test-restored backup file "+strconv.FormatInt(fileID, 10), nil, "success")
+	s.auditEvent(c, "test-restored backup file "+strconv.FormatInt(fileID, 10), serverIDPtr(ownerSid), "success")
 	c.JSON(http.StatusOK, res)
 }
 func (s *Server) handleCronList(c *gin.Context) {
@@ -791,7 +815,7 @@ func (s *Server) handleCronDelete(c *gin.Context) {
 		return
 	}
 	if ownerSid != sid {
-		s.log.Warn("AUTH-10: cron/server mismatch on delete", "url_sid", sid, "job_owner", ownerSid, "job", jid)
+		s.log.Warn("cron/server mismatch on delete", "url_sid", sid, "job_owner", ownerSid, "job", jid)
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "not_found", "message": "cron job not found"}})
 		return
 	}
@@ -1091,7 +1115,7 @@ func (s *Server) handleMonitorAckAlert(c *gin.Context) {
 		return
 	}
 	if ownerSid != sid {
-		s.log.Warn("AUTH-9: alert/server mismatch on ack", "url_sid", sid, "alert_owner", ownerSid, "alert", aid)
+		s.log.Warn("alert/server mismatch on ack", "url_sid", sid, "alert_owner", ownerSid, "alert", aid)
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "not_found", "message": "alert not found"}})
 		return
 	}

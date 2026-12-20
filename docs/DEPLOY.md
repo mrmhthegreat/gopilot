@@ -1,143 +1,110 @@
-# GoPilot Deployment Guide
+# Deployments
 
-This guide covers deploying apps with GoPilot: Python, Node, Go, Rust, Laravel, and Docker.
+GoPilot builds your app on the server from a Git repository, runs it as a systemd service, checks that it works, and goes back to the previous version if it does not.
 
-## Project types
+## Create a project
 
-When you create a project, you choose a **deploy mode**:
+Open a server, then **Deploy, Create Project**.
 
-- **Direct Go** — the app runs directly on the server under a systemd service.
-- **Docker** — the app runs in a container with hardening flags.
+| Field | What to enter |
+|---|---|
+| Name | Lowercase letters, digits and dashes. The service is called `gopilot-<name>`. |
+| Runtime | Python, Node, Go, Rust or Laravel |
+| Version | For Python (3.10 to 3.12), Node (18, 20, 22) and Laravel/PHP (8.1 to 8.3) |
+| Git URL | `https://github.com/you/app.git`, or `ssh://git@github.com/you/app.git` for a private repository |
+| Port | The port your app listens on. GoPilot uses it for the health check. |
 
-## Direct Go deployments
+Then press **Deploy**. The log shows every step while it runs.
 
-### Supported runtimes
+## What each runtime does
 
-| Runtime | Versions | Build steps |
+| Runtime | Build | Default start command |
 |---|---|---|
-| Python | 3.10, 3.11, 3.12 | `git.clone` → `pip.install` (venv) → write `.env` → systemd unit |
-| Node | 18, 20, 22 | `git.clone` → `npm.install` → `npm.build` → systemd unit |
-| Go | any | `git.clone` → `go.build` → systemd unit |
-| Rust | any | `git.clone` → `cargo.build --release` → systemd unit |
-| Laravel/PHP | 8.1, 8.2, 8.3 | `git.clone` → `composer.install` → write `.env` → systemd unit |
+| Python | creates a virtual environment, installs `requirements.txt` | `python app.py` |
+| Node | `npm install`, then `npm run build` if there is a build script | `node dist/server.js` |
+| Go | `go build` | the built program |
+| Rust | `cargo build --release` | `target/release/app` |
+| Laravel | `composer install` | `php artisan serve` on the project's port |
 
-### Sources
+The language tools must already be installed on the server.
 
-- **Git URL** — must be `https://...git` (validated).
-- **Zip upload** — safe extraction with zip-slip protection.
+If the default does not fit, set your own start command through the [API](API.md#projects-and-deployments). It runs in the release directory and must begin with a command name or an absolute path:
 
-### Zero-downtime deploy
-
+```bash
+curl -X PUT https://<master>:8443/api/servers/1/projects/1 \
+  -H "Authorization: Bearer gp_tok_..." -H "Content-Type: application/json" \
+  -d '{"start_command": "/usr/bin/node /var/www/myapp/current/server.js"}'
 ```
-/var/www/<project>/
+
+## What happens during a deployment
+
+1. The code is cloned and built in a new directory. The running version is not touched. If the build fails, the deployment stops here.
+2. The `current` link is switched to the new release and the service restarts.
+3. GoPilot requests `http://127.0.0.1:<port>/healthz` for up to 30 seconds.
+4. If the app does not answer, or answers with an error, the previous release is started again.
+
+An app without a `/healthz` page counts as healthy as soon as it answers. Without a port there is no health check.
+
+```text
+/var/www/myapp/
+  .env
+  current -> releases/20261220-123945-ecb12a8e
   releases/
-    20261208-143000/   <- new release
-    20261208-120000/   <- previous release (rollback target)
-  current -> releases/20261208-143000/   (symlink)
+    20261220-123858-bd46addd/
+    20261220-123945-ecb12a8e/
 ```
 
-1. Build the new release in `releases/<timestamp>/`.
-2. Health-check the new release (`GET http://127.0.0.1:PORT/healthz`).
-3. If healthy: atomically swap the `current` symlink (`ln -sfn`).
-4. Restart the systemd service.
-5. If unhealthy: remove the new release, keep the previous one.
+## Roll back
 
-### Rollback
+**Rollback** starts the release that was deployed before the current one. Press it again to go back one more.
 
-One-click rollback to the previous successful release. The symlink is swapped back and the service restarted.
+## Environment variables
 
-### GitHub webhook auto-deploy
+Open **Env** on the project. Names use capital letters, digits and underscores. Values are stored encrypted and never shown again. They are written to the project's `.env` file, which only root can read, at the next deployment.
 
-1. In your project settings, enable the webhook.
-2. A per-project secret is generated (shown once — copy it).
-3. In your GitHub repo, add a webhook to `https://your-master:8443/api/servers/:id/projects/:projectId/webhook` with the secret.
-4. On every push, GitHub sends a webhook. GoPilot verifies the HMAC-SHA256 signature and triggers a deploy.
+## Private repositories
 
-**Security:**
-- The webhook only triggers a deploy of an **existing** project; it cannot create projects or change settings.
-- The deploy goes through the same typed-action path as manual deploys.
-- Webhook deploys are marked in the audit journal as "triggered by webhook from IP X".
+Create a deploy key for the project, then add the public key from the reply to the repository on GitHub or GitLab. Read access is enough.
 
-### .env management
-
-- Env vars are set from the UI and stored **vault-encrypted** at rest.
-- They are decrypted only for the deploy, written to the release dir, and never logged.
-- The masking slog handler redacts any field named `password`, `token`, `secret`, `key`, etc.
-
-### Sandboxing (I3)
-
-Build scripts (npm install, pip install, cargo build, go build, composer install) run **untrusted repo code**. They run in the Agent's sandboxed build worker as a **per-project unprivileged user** (`gopilot-<name>`), NOT as root. The generated systemd unit has:
-
-```ini
-User=gopilot-<name>
-NoNewPrivileges=yes
-ProtectSystem=strict
-PrivateTmp=yes
+```bash
+curl -X POST https://<master>:8443/api/servers/1/projects/1/deploy-key \
+  -H "Authorization: Bearer gp_tok_..."
 ```
 
-## Docker deployments
+Use the `ssh://` address of the repository. The private key is stored encrypted and is on the server only while the code is cloned.
 
-### Sources
+## Deploy on every push
 
-1. **Upload Dockerfile** — build from a Dockerfile you provide.
-2. **Build from GitHub repo** — clone the repo and build the Dockerfile in it.
-3. **Pull from Docker Hub image** — pull `username/image:tag`.
+1. Create the webhook secret. It is shown once.
 
-### Image pinning
+   ```bash
+   curl -X POST https://<master>:8443/api/servers/1/projects/1/webhook/setup \
+     -H "Authorization: Bearer gp_tok_..." -H "Content-Type: application/json" -d '{}'
+   ```
 
-- When you pull by tag, GoPilot resolves the digest and pins it. Subsequent deploys use the digest unless you explicitly re-pin.
-- This prevents a later malicious push to the same tag from being used.
+2. In the GitHub repository, open **Settings, Webhooks, Add webhook**.
+3. Payload URL: `https://<master>:8443/api/servers/<server id>/projects/<project id>/webhook`
+4. Content type: `application/json`. Secret: the one from step 1.
 
-### Docker Hub credentials
+Pushes to the project's branch start a deployment. Other branches are ignored. Requests without a valid signature are rejected.
 
-- Stored in the vault, shown once, never displayed again.
-- Login uses `docker login --password-stdin` with a temporary `DOCKER_CONFIG` directory.
-- The password is **never** in process args or logs.
+GitHub must be able to reach the Master and trust its certificate, so put a proxy with a public certificate in front of port 8443.
 
-### Container hardening
+## How builds are isolated
 
-Every `docker run` command includes ALL of these flags (always present, never optional):
+Build scripts and your app run as an unprivileged user that exists only for that project, never as root. The service runs with `NoNewPrivileges`, a private `/tmp` and a read-only file system outside the project directory.
 
-```
---cap-drop ALL
---security-opt no-new-privileges
---memory <limit>
---cpus <limit>
---pids-limit <limit>
---restart <policy>
---read-only                    (when possible)
---network <per-project-network>
--p 127.0.0.1:HOST:CONTAINER    (bound to localhost ONLY)
-```
+A project's user can still use the network and the server's CPU and memory. Only deploy code you trust.
 
-- **No `--privileged`**, no `--network host`.
-- **docker.sock is never exposed** to the web UI, containers, or users. Only the Agent talks to Docker via typed actions.
-- Each Docker project gets its own network. Containers cannot reach each other unless explicitly connected.
+## Put a domain in front
 
-### Optional Trivy scan
+1. Point the domain's A record at the server.
+2. Create a site under **Sites** and pick the template for your app.
+3. Request a certificate under **SSL**. Let's Encrypt must reach the server on port 80.
 
-The UI offers an optional Trivy vulnerability scan of the image before deployment.
+Certificates renew themselves. You get an alert if a renewal fails.
 
-### Rollback
+## Not supported yet
 
-Rollback to the previous image tag. Old images and containers are cleaned up per a retention setting.
-
-## Nginx + SSL
-
-After deploying, use the **Sites** page to create an Nginx site that proxies to your app:
-
-- **Static** — serves files directly.
-- **PHP** — PHP-FPM.
-- **Node** — reverse proxy to `127.0.0.1:3000`.
-- **Python** — reverse proxy to `127.0.0.1:8000`.
-- **Go** — reverse proxy to `127.0.0.1:8080`.
-- **Laravel** — PHP-FPM with Laravel routing.
-
-Then use the **SSL** page for 1-click Certbot. The Agent runs `certbot certonly --webroot` on the managed server (which has its own port 80). Auto-renew is enabled by default; you'll get an alert 7 days before expiry.
-
-## Domain setup
-
-1. Point your domain's A record to the server's IP.
-2. Create the site in GoPilot.
-3. Issue the SSL cert.
-4. The domain check page shows: DNS IP, expected IP, SSL expiry, HTTP health.
+- Deploying from an uploaded zip file
+- Building Docker images as part of a project

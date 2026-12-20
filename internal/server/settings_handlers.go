@@ -22,9 +22,9 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/mhmhthegreat/gopilot/internal/auth"
-	"github.com/mhmhthegreat/gopilot/internal/notify"
-	"github.com/mhmhthegreat/gopilot/web"
+	"github.com/mrmhthegreat/gopilot/internal/auth"
+	"github.com/mrmhthegreat/gopilot/internal/notify"
+	"github.com/mrmhthegreat/gopilot/web"
 )
 
 // registerSettingsRoutes wires the per-user security/account routes and the
@@ -262,7 +262,7 @@ func (s *Server) handleSecuritySettingsPage(c *gin.Context) {
 			"totp_enabled": totpEnabled,
 		},
 	}
-	s.renderer.RenderPageWithLayout(c.Writer, data)
+	s.renderPage(c, data)
 }
 
 // --- Admin settings ---
@@ -360,10 +360,9 @@ func (s *Server) handleAdminSettingsSave(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "internal_error"}})
 		return
 	}
-	// If SMTP host changed, push the new config into the notify Service so
-	// subsequent deploys use it.
+	// The next email uses the new SMTP settings.
 	if s.notify != nil {
-		_ = s.notify.SaveConfig(s.notify.LoadConfig())
+		s.notify.Reload()
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
@@ -379,7 +378,7 @@ func (s *Server) handleAdminSettingsPage(c *gin.Context) {
 		CSRFToken: s.csrfTokenForRequest(c),
 		Nonce:     c.GetString("csp_nonce"),
 	}
-	s.renderer.RenderPageWithLayout(c.Writer, data)
+	s.renderPage(c, data)
 }
 
 // _ keep imports alive

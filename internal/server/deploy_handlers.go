@@ -15,11 +15,11 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/mhmhthegreat/gopilot/internal/auth"
-	"github.com/mhmhthegreat/gopilot/internal/deploy"
-	"github.com/mhmhthegreat/gopilot/internal/notify"
-	"github.com/mhmhthegreat/gopilot/internal/vault"
-	"github.com/mhmhthegreat/gopilot/web"
+	"github.com/mrmhthegreat/gopilot/internal/auth"
+	"github.com/mrmhthegreat/gopilot/internal/deploy"
+	"github.com/mrmhthegreat/gopilot/internal/notify"
+	"github.com/mrmhthegreat/gopilot/internal/vault"
+	"github.com/mrmhthegreat/gopilot/web"
 )
 
 // SetDeployService wires the deploy service.
@@ -37,7 +37,7 @@ func (s *Server) registerDeployRoutes(r *gin.Engine) {
 	// AUTH-12: requireServerAccess gates the group; requireServerRole checks
 	// the effective role. API tokens pass requireScope: reads need
 	// deploy:read, writes deploy:write (in addition to the role checks).
-	projects := r.Group("/api/servers/:id/projects", s.requireAuth(), s.requireServerAccess(), s.requireScope("deploy:read"))
+	projects := r.Group("/api/servers/:id/projects", s.requireAuth(), s.requireServerAccess(), s.requireScope("deploy:read"), s.requireProjectOnServer())
 	projects.GET("", s.handleProjectsList)
 	projects.POST("", s.requireScope("deploy:write"), s.requireServerRole(auth.RoleAdmin, auth.RoleDeveloper), s.handleProjectCreate)
 	projects.GET("/:projectId", s.handleProjectGet)
@@ -71,6 +71,41 @@ func (s *Server) registerDeployRoutes(r *gin.Engine) {
 
 	// Web UI. AUTH-12: the projects page is gated by server access.
 	r.GET("/servers/:id/projects", s.requireAuth(), s.requireServerAccess(), s.handleProjectsPage)
+}
+
+// requireProjectOnServer rejects a project id that belongs to a different
+// server than the one in the URL. Access is granted per server, so without
+// this check access to one server would reach the projects of all of them.
+func (s *Server) requireProjectOnServer() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		raw := c.Param("projectId")
+		if raw == "" {
+			return
+		}
+		notFound := func() {
+			c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "not_found", "message": "project not found"}})
+		}
+		pid, err := strconv.ParseInt(raw, 10, 64)
+		sid, ok := parseServerIDParam(c)
+		if err != nil || !ok {
+			notFound()
+			return
+		}
+		p, err := s.deploy.Get(pid)
+		if err != nil {
+			s.log.Error("project lookup", "err", err, "project", pid)
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "internal_error", "message": "cannot load the project"}})
+			return
+		}
+		if p == nil || p.ServerID != sid {
+			notFound()
+		}
+	}
+}
+
+func parseServerIDParam(c *gin.Context) (int64, bool) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	return id, err == nil
 }
 
 // --- Projects ---
@@ -434,8 +469,10 @@ func (s *Server) handleProjectUpload(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "not_found"}})
 		return
 	}
-	// LEAK-3 fix: limit upload size.
-	if err := c.Request.ParseMultipartForm(100 << 20); err != nil {
+	// ParseMultipartForm's argument only limits memory use (the rest spills
+	// to disk), so the body itself needs a hard cap.
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 100<<20)
+	if err := c.Request.ParseMultipartForm(16 << 20); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "upload too large or invalid"}})
 		return
 	}
@@ -457,7 +494,11 @@ func (s *Server) handleProjectUpload(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"message": "upload failed"}})
 		return
 	}
-	tmp.Close()
+	if err := tmp.Close(); err != nil {
+		s.log.Error("upload close", "err", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"message": "upload failed"}})
+		return
+	}
 	// LEAK-5 fix: unique extraction dir + cleanup.
 	dest, err := os.MkdirTemp("", "gopilot-extract-*")
 	if err != nil {
@@ -626,5 +667,5 @@ func (s *Server) handleProjectWebhookSetup(c *gin.Context) {
 
 func (s *Server) handleProjectsPage(c *gin.Context) {
 	data := web.PageData{Title: "Deploy", Active: "projects", Page: "projects.html", Username: c.GetString("username"), Role: c.GetString("role"), CSRFToken: s.csrfTokenForRequest(c), Nonce: c.GetString("csp_nonce"), ServerID: c.Param("id")}
-	s.renderer.RenderPageWithLayout(c.Writer, data)
+	s.renderPage(c, data)
 }

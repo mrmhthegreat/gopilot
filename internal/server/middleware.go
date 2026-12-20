@@ -25,7 +25,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/mhmhthegreat/gopilot/internal/vault"
+	"github.com/mrmhthegreat/gopilot/internal/vault"
 )
 
 // webhookCSRFExempt matches /api/servers/:id/projects/:projectId/webhook
@@ -60,7 +60,7 @@ func (s *Server) bodyLimitMiddleware() gin.HandlerFunc {
 }
 
 // securityHeadersMiddleware sets the strict CSP and other security headers.
-// See docs/ARCHITECTURE.md section 8.3.
+// See docs/ARCHITECTURE.md
 func (s *Server) securityHeadersMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		// Per-request nonce for scripts and styles.
@@ -135,7 +135,7 @@ func (s *Server) recoveryMiddleware() gin.HandlerFunc {
 //     CSRF-3 fix)
 func (s *Server) csrfMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// API-token requests (Authorization: Bearer gp_tok_...) are
+		// Bearer requests (API tokens and the CLI's session token) are
 		// HEADER-authenticated: the credential is not ambient — a
 		// browser never auto-attaches an Authorization header, so a
 		// cross-site attacker page cannot cause the request. CSRF does
@@ -144,7 +144,7 @@ func (s *Server) csrfMiddleware() gin.HandlerFunc {
 		// ALSO present it wins (extractToken prefers the cookie), so
 		// the normal CSRF flow still applies.
 		if _, cookieErr := c.Cookie("gopilot_session"); cookieErr != nil {
-			if authz := c.GetHeader("Authorization"); strings.HasPrefix(authz, "Bearer "+apiTokenPrefix) {
+			if authz := c.GetHeader("Authorization"); strings.HasPrefix(authz, "Bearer ") {
 				c.Next()
 				return
 			}
@@ -185,14 +185,11 @@ func isCSRFExempt(path string) bool {
 		"/api/auth/refresh", "/api/admin/vault/unseal":
 		return true
 	}
-	if webhookCSRFExempt.MatchString(path) {
-		return true
-	}
-	return false
+	return webhookCSRFExempt.MatchString(path)
 }
 
 // vaultSealedGateMiddleware returns 503 for all non-allowlisted routes when
-// the vault is sealed. See docs/ARCHITECTURE.md section 6.2.
+// the vault is sealed. See docs/ARCHITECTURE.md
 //
 // CSRF-4 fix: /api/auth/login is now allowed when sealed so the user doesn't
 // see a confusing 503 after filling in the login form.
@@ -243,6 +240,7 @@ func (s *Server) requireAuth() gin.HandlerFunc {
 			if !s.authenticateAPIToken(c, token) {
 				return // already aborted with 401
 			}
+			extendWriteDeadline(c)
 			c.Next()
 			return
 		}
@@ -258,8 +256,19 @@ func (s *Server) requireAuth() gin.HandlerFunc {
 		c.Set("role", claims.Role)
 		c.Set("jwt_id", claims.ID)
 		c.Set("auth_kind", authKindJWT)
+		extendWriteDeadline(c)
 		c.Next()
 	}
+}
+
+// extendWriteDeadline lets an authenticated state-changing request run longer
+// than the server's 30 s write timeout: backups, package installs and
+// certificate requests wait for an Agent and can take minutes.
+func extendWriteDeadline(c *gin.Context) {
+	if c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead {
+		return
+	}
+	_ = http.NewResponseController(c.Writer).SetWriteDeadline(time.Now().Add(65 * time.Minute))
 }
 
 // requireRole requires the authenticated user to have one of the given
@@ -324,6 +333,19 @@ func (s *Server) requireScope(scope string) gin.HandlerFunc {
 			return
 		}
 		c.Next()
+	}
+}
+
+// requireReadWriteScope requires <area>:read for reads and <area>:write for
+// everything else.
+func (s *Server) requireReadWriteScope(area string) gin.HandlerFunc {
+	read, write := s.requireScope(area+":read"), s.requireScope(area+":write")
+	return func(c *gin.Context) {
+		if c.Request.Method == http.MethodGet {
+			read(c)
+		} else {
+			write(c)
+		}
 	}
 }
 

@@ -29,9 +29,9 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
-	"github.com/mhmhthegreat/gopilot/internal/auth"
-	"github.com/mhmhthegreat/gopilot/internal/server/hosts"
-	"github.com/mhmhthegreat/gopilot/web"
+	"github.com/mrmhthegreat/gopilot/internal/auth"
+	"github.com/mrmhthegreat/gopilot/internal/server/hosts"
+	"github.com/mrmhthegreat/gopilot/web"
 )
 
 // HostsService is set by the master before Router() is called.
@@ -82,6 +82,18 @@ func (s *Server) handleServersList(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "list_failed", "message": err.Error()}})
 		return
 	}
+	ids, all, err := s.accessibleServers(c)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "list_failed", "message": "cannot verify server access"}})
+		return
+	}
+	visible := make([]hosts.Server, 0, len(servers)) // never null in JSON
+	for _, srv := range servers {
+		if all || ids[srv.ID] {
+			visible = append(visible, srv)
+		}
+	}
+	servers = visible
 	// G105: pagination. The hosts.List function returns all matches; we slice
 	// in-memory. When hosts.List grows to support SQL LIMIT/OFFSET, swap this
 	// for a (rows, total) signature.
@@ -99,10 +111,44 @@ func (s *Server) handleServersList(c *gin.Context) {
 }
 
 func (s *Server) handleServersOverview(c *gin.Context) {
-	ov, err := s.hosts.Overview()
+	servers, err := s.hosts.List(nil, "")
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "overview_failed", "message": err.Error()}})
 		return
+	}
+	ids, all, err := s.accessibleServers(c)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "overview_failed", "message": "cannot verify server access"}})
+		return
+	}
+	var ov hosts.Overview
+	for _, srv := range servers {
+		if !all && !ids[srv.ID] {
+			continue
+		}
+		ov.TotalServers++
+		if srv.Status == "online" {
+			ov.OnlineCount++
+		} else {
+			ov.OfflineCount++
+		}
+	}
+	rows, err := s.auth.DB().Query(`SELECT server_id, count(*) FROM sites GROUP BY server_id`)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "overview_failed", "message": "cannot count sites"}})
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var sid int64
+		var n int
+		if err := rows.Scan(&sid, &n); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "overview_failed", "message": "cannot count sites"}})
+			return
+		}
+		if all || ids[sid] {
+			ov.ActiveSites += n
+		}
 	}
 	c.JSON(http.StatusOK, ov)
 }
@@ -191,11 +237,25 @@ func (s *Server) handleServersDelete(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "invalid_input", "message": err.Error()}})
 		return
 	}
+	srv, err := s.hosts.Get(id)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "delete_failed", "message": err.Error()}})
+		return
+	}
 	if err := s.hosts.Delete(id, body.Confirm); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "delete_failed", "message": err.Error()}})
 		return
 	}
+	s.disconnectAgent(srv)
+	s.auditEvent(c, "server deleted", serverIDPtr(id), "success")
 	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+// disconnectAgent ends the Agent's live session, if it has one.
+func (s *Server) disconnectAgent(srv *hosts.Server) {
+	if s.hub != nil && srv != nil {
+		s.hub.Disconnect(srv.UUID)
+	}
 }
 
 func (s *Server) handleServersAgentRevoke(c *gin.Context) {
@@ -210,6 +270,15 @@ func (s *Server) handleServersAgentRevoke(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "revoke_failed", "message": err.Error()}})
 		return
 	}
+	// The revocation check runs when an Agent connects, so also close the
+	// session that is already open.
+	srv, err := s.hosts.Get(id)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "revoke_failed", "message": err.Error()}})
+		return
+	}
+	s.disconnectAgent(srv)
+	s.auditEvent(c, "agent certificate revoked", serverIDPtr(id), "success")
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
@@ -256,10 +325,10 @@ func (s *Server) handleGroupsDelete(c *gin.Context) {
 
 func (s *Server) handleServersPage(c *gin.Context) {
 	data := web.PageData{Title: "Servers", Active: "servers", Page: "servers.html", Username: c.GetString("username"), Role: c.GetString("role"), CSRFToken: s.csrfTokenForRequest(c), Nonce: c.GetString("csp_nonce")}
-	s.renderer.RenderPageWithLayout(c.Writer, data)
+	s.renderPage(c, data)
 }
 
 func (s *Server) handleServersAddPage(c *gin.Context) {
 	data := web.PageData{Title: "Add Server", Active: "servers", Page: "servers_add.html", Username: c.GetString("username"), Role: c.GetString("role"), CSRFToken: s.csrfTokenForRequest(c), Nonce: c.GetString("csp_nonce")}
-	s.renderer.RenderPageWithLayout(c.Writer, data)
+	s.renderPage(c, data)
 }

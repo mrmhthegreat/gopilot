@@ -21,10 +21,9 @@ PAGES=(
   "docs/OPERATIONS.md|OPERATIONS|Operations|Guides"
   "docs/CLI.md|CLI|Command line|Guides"
   "docs/MONITORING.md|MONITORING|Monitoring|Guides"
+  "docs/API.md|API|API reference|Reference"
   "docs/ARCHITECTURE.md|ARCHITECTURE|Architecture|Reference"
   "docs/THREAT_MODEL.md|THREAT_MODEL|Threat model|Reference"
-  "docs/DATA_MODEL.md|DATA_MODEL|Data model|Reference"
-  "docs/API_OUTLINE.md|API_OUTLINE|API reference|Reference"
   "SECURITY.md|SECURITY|Security policy|Project"
   "CONTRIBUTING.md|CONTRIBUTING|Contributing|Project"
   "CHANGELOG.md|CHANGELOG|Changelog|Project"
@@ -77,22 +76,21 @@ done
 cat > "$OUT/.index.md" <<'MD'
 # Documentation
 
-Guides for installing, running and operating GoPilot, plus the design documents behind it.
+Everything you need to install and use GoPilot.
 
 ## Guides
 
 - [Installation](INSTALL.md): install the Master, first run, upgrades.
 - [Deployments](DEPLOY.md): projects, releases, health checks and rollback.
-- [Operations](OPERATIONS.md): signing-key rotation, per-user access and API tokens.
+- [Operations](OPERATIONS.md): access, API tokens, backups and scheduled jobs.
 - [Command line](CLI.md): the `gopilot` CLI.
 - [Monitoring](MONITORING.md): metrics, alerts and notification channels.
 
 ## Reference
 
-- [Architecture](ARCHITECTURE.md): how the Master, Agents and CLI fit together.
-- [Threat model](THREAT_MODEL.md): what GoPilot protects, from whom, and the known limits.
-- [Data model](DATA_MODEL.md): database tables and migrations.
-- [API reference](API_OUTLINE.md): endpoints and role requirements.
+- [API reference](API.md): every endpoint, with roles and scopes.
+- [Architecture](ARCHITECTURE.md): how the parts fit together.
+- [Threat model](THREAT_MODEL.md): what is protected, and what is not.
 - [OpenAPI specification](openapi.yaml): machine-readable API description.
 
 ## Project

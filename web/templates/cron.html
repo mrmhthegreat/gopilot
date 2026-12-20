@@ -61,7 +61,7 @@ function updateTypeNotes() {
   // allowlisted but NOT implemented — the scheduler skips them honestly.
   document.getElementById('cron-type-legend').innerHTML =
     GoPilot.badgeNI('db_dump / log_rotate not implemented yet') +
-    ' db_dump and log_rotate are not implemented yet — they will be skipped with an honest status.';
+    ' db_dump and log_rotate are not available yet and will be skipped.';
 }
 document.getElementById('cron-type').addEventListener('change', updateTypeNotes);
 updateTypeNotes();

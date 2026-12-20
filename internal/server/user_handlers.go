@@ -21,8 +21,8 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
-	"github.com/mhmhthegreat/gopilot/internal/auth"
-	"github.com/mhmhthegreat/gopilot/web"
+	"github.com/mrmhthegreat/gopilot/internal/auth"
+	"github.com/mrmhthegreat/gopilot/web"
 )
 
 func (s *Server) registerUserRoutes(r *gin.Engine) {
@@ -175,5 +175,5 @@ func (s *Server) handleUsersPage(c *gin.Context) {
 		CSRFToken: s.csrfTokenForRequest(c),
 		Nonce:     c.GetString("csp_nonce"),
 	}
-	s.renderer.RenderPageWithLayout(c.Writer, data)
+	s.renderPage(c, data)
 }

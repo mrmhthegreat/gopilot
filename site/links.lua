@@ -2,7 +2,7 @@
 --   other .md files  -> the generated .html page (all pages are in /docs/)
 --   openapi.yaml     -> the copy published beside the pages
 --   anything else    -> the file or folder in the GitHub repository
-local REPO = "https://github.com/mhmhthegreat/gopilot/blob/main/"
+local REPO = "https://github.com/mrmhthegreat/gopilot/blob/main/"
 
 function Link(el)
   local t = el.target

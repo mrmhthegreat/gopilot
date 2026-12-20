@@ -2,7 +2,7 @@ package auth
 
 // Package auth implements GoPilot's authentication and authorization.
 //
-// Design (see docs/ARCHITECTURE.md section 4 and docs/THREAT_MODEL.md
+// Design (see docs/ARCHITECTURE.md and docs/THREAT_MODEL.md
 // sections 4, 6):
 //
 //   - First-admin registration requires a one-time setup token (printed to

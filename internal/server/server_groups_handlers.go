@@ -11,7 +11,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	"github.com/mhmhthegreat/gopilot/web"
+	"github.com/mrmhthegreat/gopilot/web"
 )
 
 // registerServerGroupsRoutes adds the web UI route for server groups.
@@ -31,7 +31,7 @@ func (s *Server) handleServerGroupsPage(c *gin.Context) {
 		CSRFToken: s.csrfTokenForRequest(c),
 		Nonce:     c.GetString("csp_nonce"),
 	}
-	s.renderer.RenderPageWithLayout(c.Writer, data)
+	s.renderPage(c, data)
 }
 
 // _ keep imports alive

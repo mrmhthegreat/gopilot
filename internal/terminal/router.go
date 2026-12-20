@@ -8,7 +8,7 @@ package terminal
 // mutex-guarded map of serverUUID -> the ONE live browser WebSocket for that
 // server (the WS endpoint enforces max one concurrent terminal per server).
 //
-// Flow (docs/THREAT_MODEL.md section 6.3, docs/ARCHITECTURE.md section 8.4):
+// Flow (docs/THREAT_MODEL.md, docs/ARCHITECTURE.md):
 //
 //	browser WS --(input b64)--> master /ws/terminal/:serverId
 //	      |                              |
@@ -28,7 +28,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/mhmhthegreat/gopilot/internal/proto"
+	"github.com/mrmhthegreat/gopilot/internal/proto"
 )
 
 // WSConnWriter is the subset of a browser WebSocket the Router needs.

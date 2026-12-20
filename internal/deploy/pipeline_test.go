@@ -122,7 +122,7 @@ func TestDeployOrder_SwapRestartBeforeHealth(t *testing.T) {
 	if swapAt == -1 || restartAt == -1 || healthAt == -1 {
 		t.Fatalf("missing steps: swap=%d restart=%d health=%d", swapAt, restartAt, healthAt)
 	}
-	if !(swapAt < healthAt && restartAt < healthAt) {
+	if swapAt >= healthAt || restartAt >= healthAt {
 		t.Errorf("health check must run AFTER swap+restart (swap=%d restart=%d health=%d)", swapAt, restartAt, healthAt)
 	}
 }

@@ -7,7 +7,7 @@ package deploy
 // when extracted. This file implements SafeExtract which validates every
 // entry's path resolves within the target before writing.
 //
-// See docs/THREAT_MODEL.md section 10.6 and docs/ARCHITECTURE.md
+// See docs/THREAT_MODEL.md and docs/ARCHITECTURE.md
 // section 7.2 (file.extract action).
 
 import (

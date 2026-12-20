@@ -1,6 +1,6 @@
 -- 000004_deploy.up.sql
 -- Deployment projects and history (M4).
--- See docs/DATA_MODEL.md sections 2.14 and 2.15.
+-- See internal/db/migrations
 
 CREATE TABLE projects (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,

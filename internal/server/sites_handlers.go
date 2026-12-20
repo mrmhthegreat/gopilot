@@ -15,18 +15,18 @@ package server
 //   - H-19: error responses use generic messages.
 
 import (
-	"github.com/mhmhthegreat/gopilot/web"
+	"github.com/mrmhthegreat/gopilot/web"
 	"net/http"
 	"regexp"
 	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/mhmhthegreat/gopilot/internal/auth"
-	"github.com/mhmhthegreat/gopilot/internal/domain"
-	"github.com/mhmhthegreat/gopilot/internal/nginx"
-	"github.com/mhmhthegreat/gopilot/internal/ssl"
-	"github.com/mhmhthegreat/gopilot/internal/terminal"
+	"github.com/mrmhthegreat/gopilot/internal/auth"
+	"github.com/mrmhthegreat/gopilot/internal/domain"
+	"github.com/mrmhthegreat/gopilot/internal/nginx"
+	"github.com/mrmhthegreat/gopilot/internal/ssl"
+	"github.com/mrmhthegreat/gopilot/internal/terminal"
 )
 
 // sslPathRegex validates that cert/key paths are within /etc/letsencrypt/live/
@@ -62,9 +62,9 @@ func (s *Server) registerSitesRoutes(r *gin.Engine) {
 
 	// Sites (Admin/Developer read; Admin write). AUTH-12: requireServerAccess
 	// gates the group (admin bypass / server_acl row); requireServerRole
-	// checks the EFFECTIVE role. API tokens pass requireScope — per the
-	// scope design, sites writes need the read scope plus the role checks.
-	sites := r.Group("/api/servers/:id/sites", s.requireAuth(), s.requireServerAccess(), s.requireScope("sites:read"))
+	// checks the EFFECTIVE role. API tokens need sites:read to read and
+	// sites:write to change anything.
+	sites := r.Group("/api/servers/:id/sites", s.requireAuth(), s.requireServerAccess(), s.requireReadWriteScope("sites"))
 	sites.GET("", s.handleSitesList)
 	sites.POST("", s.requireServerRole(auth.RoleAdmin), s.handleSiteCreate)
 	sites.GET("/:siteId", s.handleSiteGet)
@@ -76,11 +76,11 @@ func (s *Server) registerSitesRoutes(r *gin.Engine) {
 	sites.POST("/:siteId/enable-ssl", s.requireServerRole(auth.RoleAdmin), s.handleSiteEnableSSL)
 
 	// Domains.
-	domains := r.Group("/api/servers/:id/domains", s.requireAuth(), s.requireServerAccess(), s.requireScope("sites:read"))
+	domains := r.Group("/api/servers/:id/domains", s.requireAuth(), s.requireServerAccess(), s.requireReadWriteScope("sites"))
 	domains.GET("/:domain/check", s.handleDomainCheck)
 
 	// SSL.
-	sslGroup := r.Group("/api/servers/:id/ssl", s.requireAuth(), s.requireServerAccess(), s.requireScope("sites:read"))
+	sslGroup := r.Group("/api/servers/:id/ssl", s.requireAuth(), s.requireServerAccess(), s.requireReadWriteScope("sites"))
 	sslGroup.GET("", s.handleSSLList)
 	sslGroup.POST("/issue", s.requireServerRole(auth.RoleAdmin, auth.RoleDeveloper), s.handleSSLIssue)
 	sslGroup.POST("/:certId/renew", s.requireServerRole(auth.RoleAdmin, auth.RoleDeveloper), s.handleSSLRenew)
@@ -471,15 +471,15 @@ func (s *Server) handleTerminalDisable(c *gin.Context) {
 
 func (s *Server) handleSitesPage(c *gin.Context) {
 	data := web.PageData{Title: "Sites", Active: "sites", Page: "sites.html", Username: c.GetString("username"), Role: c.GetString("role"), CSRFToken: s.csrfTokenForRequest(c), Nonce: c.GetString("csp_nonce"), ServerID: c.Param("id")}
-	s.renderer.RenderPageWithLayout(c.Writer, data)
+	s.renderPage(c, data)
 }
 
 func (s *Server) handleSSLPage(c *gin.Context) {
 	data := web.PageData{Title: "SSL", Active: "ssl", Page: "ssl.html", Username: c.GetString("username"), Role: c.GetString("role"), CSRFToken: s.csrfTokenForRequest(c), Nonce: c.GetString("csp_nonce"), ServerID: c.Param("id")}
-	s.renderer.RenderPageWithLayout(c.Writer, data)
+	s.renderPage(c, data)
 }
 
 func (s *Server) handleTerminalPage(c *gin.Context) {
 	data := web.PageData{Title: "Terminal", Active: "terminal", Page: "terminal.html", Username: c.GetString("username"), Role: c.GetString("role"), CSRFToken: s.csrfTokenForRequest(c), Nonce: c.GetString("csp_nonce"), ServerID: c.Param("id")}
-	s.renderer.RenderPageWithLayout(c.Writer, data)
+	s.renderPage(c, data)
 }

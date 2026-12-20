@@ -28,7 +28,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mhmhthegreat/gopilot/internal/ca"
+	"github.com/mrmhthegreat/gopilot/internal/ca"
 	_ "modernc.org/sqlite"
 )
 

@@ -22,11 +22,11 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/mhmhthegreat/gopilot/internal/audit"
-	"github.com/mhmhthegreat/gopilot/internal/auth"
-	"github.com/mhmhthegreat/gopilot/internal/proto"
-	"github.com/mhmhthegreat/gopilot/internal/terminal"
-	"github.com/mhmhthegreat/gopilot/internal/vault"
+	"github.com/mrmhthegreat/gopilot/internal/audit"
+	"github.com/mrmhthegreat/gopilot/internal/auth"
+	"github.com/mrmhthegreat/gopilot/internal/proto"
+	"github.com/mrmhthegreat/gopilot/internal/terminal"
+	"github.com/mrmhthegreat/gopilot/internal/vault"
 	_ "modernc.org/sqlite"
 )
 

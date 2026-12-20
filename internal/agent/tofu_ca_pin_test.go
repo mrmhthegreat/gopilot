@@ -23,7 +23,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mhmhthegreat/gopilot/internal/ca"
+	"github.com/mrmhthegreat/gopilot/internal/ca"
 )
 
 // fingerprintOfDER returns the hex SHA-256 of a DER cert.

@@ -27,7 +27,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/mhmhthegreat/gopilot/internal/auth"
+	"github.com/mrmhthegreat/gopilot/internal/auth"
 )
 
 // ctxServerRole is the gin context key holding the user's per-server role
@@ -99,6 +99,44 @@ func (s *Server) requireServerRole(minRoles ...string) gin.HandlerFunc {
 			"code": "forbidden", "message": "insufficient role for this server",
 		}})
 	}
+}
+
+// accessibleServers returns the ids of the servers the user may see. all is
+// true for a global admin, who sees everything.
+func (s *Server) accessibleServers(c *gin.Context) (ids map[int64]bool, all bool, err error) {
+	if c.GetString("role") == auth.RoleAdmin {
+		return nil, true, nil
+	}
+	rows, err := s.auth.DB().Query(`SELECT server_id FROM server_acl WHERE user_id = ?`, c.GetInt64("user_id"))
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	ids = map[int64]bool{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, false, err
+		}
+		ids[id] = true
+	}
+	return ids, false, rows.Err()
+}
+
+// canAccessServer checks access for routes that carry no server id in the
+// URL. It answers the request itself when access is refused.
+func (s *Server) canAccessServer(c *gin.Context, serverID int64) bool {
+	ids, all, err := s.accessibleServers(c)
+	if err != nil {
+		s.log.Error("server acl lookup", "err", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "internal_error", "message": "cannot verify server access"}})
+		return false
+	}
+	if !all && !ids[serverID] {
+		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{"code": "no_server_access", "message": "you do not have access to this server"}})
+		return false
+	}
+	return true
 }
 
 // effectiveRole returns whichever of the global/per-server roles grants more.

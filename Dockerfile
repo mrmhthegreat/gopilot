@@ -13,14 +13,17 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
-RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o /out/gopilot-master ./cmd/master
+# The Agent ships in the image too: "Add server" uploads it over SSH.
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/gopilot-master ./cmd/master && \
+    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/gopilot-agent ./cmd/agent
 
 FROM alpine:3.20
 
 RUN apk add --no-cache ca-certificates tzdata && \
-    adduser -D -u 1000 gopilot
+    adduser -D -u 1000 gopilot && \
+    mkdir -p /var/lib/gopilot && chown gopilot:gopilot /var/lib/gopilot
 
-COPY --from=builder /out/gopilot-master /usr/local/bin/gopilot-master
+COPY --from=builder /out/gopilot-master /out/gopilot-agent /usr/local/bin/
 
 USER gopilot
 WORKDIR /var/lib/gopilot

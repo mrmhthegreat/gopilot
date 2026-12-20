@@ -2,25 +2,25 @@
 
 # GoPilot
 
-**Manage many Linux servers from one secure panel.**
+**Manage all your Linux servers from one place.**
 
 One Master, plus a lightweight Agent on every server.<br>
 Run Nginx sites, SSL, deployments, databases, backups and monitoring from a web UI or a CLI.
 
 <p>
-  <a href="https://github.com/mhmhthegreat/gopilot/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/mhmhthegreat/gopilot/ci.yml?branch=main&label=CI&logo=githubactions&logoColor=white"></a>
-  <a href="https://github.com/mhmhthegreat/gopilot/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/mhmhthegreat/gopilot?include_prereleases&label=release&color=0b7a75"></a>
-  <a href="go.mod"><img alt="Go version" src="https://img.shields.io/github/go-mod/go-version/mhmhthegreat/gopilot?logo=go&logoColor=white"></a>
+  <a href="https://github.com/mrmhthegreat/gopilot/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/mrmhthegreat/gopilot/ci.yml?branch=main&label=CI&logo=githubactions&logoColor=white"></a>
+  <a href="https://github.com/mrmhthegreat/gopilot/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/mrmhthegreat/gopilot?include_prereleases&label=release&color=0b7a75"></a>
+  <a href="go.mod"><img alt="Go version" src="https://img.shields.io/github/go-mod/go-version/mrmhthegreat/gopilot?logo=go&logoColor=white"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
-  <a href="https://mhmhthegreat.github.io/gopilot/"><img alt="Documentation" src="https://img.shields.io/badge/docs-website-0b7a75"></a>
+  <a href="https://mrmhthegreat.github.io/gopilot/"><img alt="Documentation" src="https://img.shields.io/badge/docs-website-0b7a75"></a>
   <a href="SECURITY.md"><img alt="Security policy" src="https://img.shields.io/badge/security-policy-0b7a75"></a>
 </p>
 
 <p>
-  <a href="https://mhmhthegreat.github.io/gopilot/"><b>Website</b></a> &nbsp;|&nbsp;
+  <a href="https://mrmhthegreat.github.io/gopilot/"><b>Website</b></a> &nbsp;|&nbsp;
   <a href="docs/INSTALL.md"><b>Install</b></a> &nbsp;|&nbsp;
-  <a href="https://mhmhthegreat.github.io/gopilot/docs/"><b>Documentation</b></a> &nbsp;|&nbsp;
-  <a href="https://github.com/mhmhthegreat/gopilot/releases"><b>Releases</b></a> &nbsp;|&nbsp;
+  <a href="https://mrmhthegreat.github.io/gopilot/docs/"><b>Documentation</b></a> &nbsp;|&nbsp;
+  <a href="https://github.com/mrmhthegreat/gopilot/releases"><b>Releases</b></a> &nbsp;|&nbsp;
   <a href="SECURITY.md"><b>Security</b></a>
 </p>
 
@@ -37,9 +37,9 @@ GoPilot is a self-hosted control panel for Linux servers. You run one **Master**
 | Area | What you get |
 |---|---|
 | **Servers** | Add a server over SSH and the Agent is installed for you. One list with every server and its status. |
-| **Deployments** | Python, Node, Go, Rust and Laravel apps from Git, with branch and commit pinning, deploy keys for private repositories, encrypted environment variables, live build logs, health-checked releases and automatic rollback. |
+| **Deployments** | Python, Node, Go, Rust and Laravel apps from Git, with branch and commit pinning, deploy keys for private repositories, encrypted environment variables, live build logs, health checks and automatic rollback. |
 | **Sites and SSL** | Nginx site management and editing, HTTP to HTTPS redirects, security headers, gzip, and Let's Encrypt certificates that renew themselves. |
-| **Databases** | PostgreSQL, MySQL, MongoDB and Redis instances with generated credentials. |
+| **Databases** | Create PostgreSQL, MySQL, MongoDB and Redis databases with generated credentials. |
 | **Backups** | Encrypted archives (AES-256-GCM), retention pruning and a test restore that verifies an archive in a scratch directory. |
 | **Monitoring** | CPU, memory and disk history, offline detection, and alerts to Slack, Telegram or email. |
 | **Access control** | Per-server roles (viewer, developer, admin), two-factor authentication with an optional require-for-everyone policy, and scoped API tokens. |
@@ -65,15 +65,7 @@ flowchart LR
 - Every command the Master sends is signed with Ed25519, and the Agent only runs commands from a fixed list of actions.
 - Secrets (environment variables, deploy keys, credentials) are stored in an encrypted vault.
 
-## Install
-
-**Release binaries (recommended).** The installer checks the SHA-256 checksum and the cosign signature before it installs anything:
-
-```bash
-curl -fsSLO https://github.com/mhmhthegreat/gopilot/releases/latest/download/install.sh
-less install.sh      # read it first
-bash install.sh
-```
+## Try it
 
 **Docker:**
 
@@ -84,25 +76,23 @@ docker run -d --name gopilot-master --restart unless-stopped \
   -p 8443:8443 -p 8444:8444 \
   -v gopilot-data:/var/lib/gopilot \
   -e GOPILOT_VAULT_KEY="$(cat gopilot-vault.key)" \
-  ghcr.io/mhmhthegreat/gopilot:latest
-```
+  -e GOPILOT_MASTER_PUBLIC_URL="https://<this-host>:8444" \
+  ghcr.io/mrmhthegreat/gopilot:latest
 
-> Keep `gopilot-vault.key` safe and backed up. Without it the vault cannot be unsealed after a restart. The [install guide](docs/INSTALL.md) has more options, including an interactive passphrase.
+docker exec gopilot-master cat /var/lib/gopilot/setup-token
+```
 
 **From source** (Go 1.26 or newer):
 
 ```bash
-git clone https://github.com/mhmhthegreat/gopilot.git && cd gopilot
-CGO_ENABLED=0 go build -ldflags="-s -w" -o gopilot-master ./cmd/master
+git clone https://github.com/mrmhthegreat/gopilot.git && cd gopilot
+go build -o gopilot-master ./cmd/master && go build -o gopilot-agent ./cmd/agent
+GOPILOT_MASTER_PUBLIC_URL=https://<this-host>:8444 ./gopilot-master
 ```
 
-### First run
+Open `https://<this-host>:8443`, accept the certificate warning, create the first admin with the setup token, and choose **Add Server**.
 
-```bash
-./gopilot-master          # asks for a vault passphrase, then prints a one-time setup token
-```
-
-Open `https://<your-host>:8443`, accept the self-signed certificate warning, and create the first admin with the setup token. Then use **Add server** to enroll your first machine. The [install guide](docs/INSTALL.md) covers each step, systemd units and upgrades.
+The [install guide](docs/INSTALL.md) covers signed release binaries, running as a service, and upgrades. Keep the vault key or passphrase safe: without it, stored secrets are lost.
 
 ## The three binaries
 
@@ -118,7 +108,7 @@ GoPilot can change your servers as root, so security is part of the design: TLS 
 
 No system is perfectly secure. The [threat model](docs/THREAT_MODEL.md) lists what GoPilot protects against and the risks that remain.
 
-**Found a vulnerability?** Please do not open a public issue. Use [private vulnerability reporting](https://github.com/mhmhthegreat/gopilot/security/advisories/new) or follow [SECURITY.md](SECURITY.md).
+**Found a vulnerability?** Please do not open a public issue. Use [private vulnerability reporting](https://github.com/mrmhthegreat/gopilot/security/advisories/new) or follow [SECURITY.md](SECURITY.md).
 
 ## Project status
 
@@ -128,15 +118,14 @@ GoPilot is young (version 0.x). Minor releases may include breaking changes unti
 
 | | |
 |---|---|
-| [Installation](docs/INSTALL.md) | Install, first run, systemd, upgrades |
-| [Deployments](docs/DEPLOY.md) | Projects, releases, health checks, rollback |
-| [Operations](docs/OPERATIONS.md) | Key rotation, per-server access, API tokens |
-| [Command line](docs/CLI.md) | The `gopilot` CLI |
-| [Monitoring](docs/MONITORING.md) | Metrics and alert channels |
+| [Installation](docs/INSTALL.md) | Install, first run, settings, upgrades |
+| [Deployments](docs/DEPLOY.md) | Projects, health checks, rollback, webhooks |
+| [Operations](docs/OPERATIONS.md) | Access, API tokens, backups, scheduled jobs |
+| [Monitoring](docs/MONITORING.md) | Metrics and alerts |
+| [Command line](docs/CLI.md) | The `gopilot` tool |
+| [API reference](docs/API.md) | Every endpoint, with roles and scopes |
 | [Architecture](docs/ARCHITECTURE.md) | How the parts fit together |
-| [Threat model](docs/THREAT_MODEL.md) | Attackers, mitigations and residual risk |
-| [Data model](docs/DATA_MODEL.md) | Database schema and migrations |
-| [API reference](docs/API_OUTLINE.md) | Endpoints and roles ([OpenAPI](docs/openapi.yaml)) |
+| [Threat model](docs/THREAT_MODEL.md) | What is protected, and what is not |
 
 ## Contributing
 
@@ -144,4 +133,4 @@ Bug reports, ideas and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIB
 
 ## License
 
-[MIT](LICENSE) &copy; 2026 mhmhthegreat
+[MIT](LICENSE) &copy; 2026 mrmhthegreat

@@ -78,7 +78,7 @@ func TestValidate_RejectsBadGitURL(t *testing.T) {
 
 // TestValidate_AcceptsGoodGitURL verifies valid git URLs pass.
 func TestValidate_AcceptsGoodGitURL(t *testing.T) {
-	req := CreateRequest{ServerID: 1, Name: "myapp", DeployMode: ModeDirectGo, Runtime: RuntimeGo, SourceType: SourceGit, SourceURL: "https://github.com/mhmhthegreat/gopilot.git"}
+	req := CreateRequest{ServerID: 1, Name: "myapp", DeployMode: ModeDirectGo, Runtime: RuntimeGo, SourceType: SourceGit, SourceURL: "https://github.com/mrmhthegreat/gopilot.git"}
 	if err := req.Validate(); err != nil {
 		t.Errorf("should be valid: %v", err)
 	}

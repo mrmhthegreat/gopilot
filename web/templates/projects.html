@@ -18,7 +18,7 @@
     <label for="name">Name</label><input id="name" placeholder="myapp" autocomplete="off">
     <label for="runtime">Runtime</label><select id="runtime"><option value="python">Python</option><option value="node">Node</option><option value="go">Go</option><option value="rust">Rust</option><option value="laravel">Laravel</option></select>
     <label for="version">Version</label><input id="version" placeholder="3.12" autocomplete="off">
-    <label for="source">Source</label><select id="source"><option value="git">Git URL</option><option value="zip">Zip Upload</option></select>
+    <label for="source">Source</label><select id="source"><option value="git">Git URL</option></select>
     <label for="url">Git URL</label><input id="url" placeholder="https://github.com/user/repo.git" autocomplete="off">
     <label for="port">Port (for health check)</label><input id="port" type="number" placeholder="8000">
     <div class="modal-actions">
@@ -82,7 +82,7 @@ async function load() {
   const r = await GoPilot.api('GET', `/api/servers/${sid}/projects`);
   const tb = document.getElementById('projects-list');
   if (!r.data || !r.data.length) {
-    tb.innerHTML = '<tr><td colspan="6"><div class="empty-state"><div class="empty-icon"><svg viewBox="0 0 24 24" width="32" height="32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg></div><div class="empty-title">No projects yet</div><div class="empty-body">Create a project to deploy from a Git URL or zip upload.</div><button type="button" class="btn btn-primary" data-action="open-modal" data-modal="add-modal">+ Create Project</button></div></td></tr>';
+    tb.innerHTML = '<tr><td colspan="6"><div class="empty-state"><div class="empty-icon"><svg viewBox="0 0 24 24" width="32" height="32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg></div><div class="empty-title">No projects yet</div><div class="empty-body">Create a project to deploy from a Git URL.</div><button type="button" class="btn btn-primary" data-action="open-modal" data-modal="add-modal">+ Create Project</button></div></td></tr>';
     return;
   }
   // F13 fix: escape all dynamic fields.

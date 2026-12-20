@@ -19,7 +19,6 @@ package deploy
 import (
 	"crypto/hmac"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -64,12 +63,6 @@ func VerifyWebhookSignature(r *http.Request, secret string) error {
 // IsPushEvent returns true if the webhook is a push event.
 func IsPushEvent(r *http.Request) bool {
 	return r.Header.Get("X-GitHub-Event") == "push"
-}
-
-// hmacEqual is a constant-time comparison. (hmac.Equal already is, this is
-// a thin wrapper for clarity.)
-func hmacEqual(a, b []byte) bool {
-	return subtle.ConstantTimeCompare(a, b) == 1
 }
 
 // bytesReader returns a reader for the bytes (avoids importing bytes in the

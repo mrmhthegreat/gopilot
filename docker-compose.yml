@@ -12,7 +12,7 @@
 
 services:
   master:
-    image: ghcr.io/mhmhthegreat/gopilot:latest
+    image: ghcr.io/mrmhthegreat/gopilot:latest
     # To build from source instead of pulling the image:
     # build: .
     restart: unless-stopped
@@ -22,6 +22,8 @@ services:
     volumes:
       - master-data:/var/lib/gopilot
     environment:
+      # Address your servers use to reach this Master, e.g. https://203.0.113.5:8444
+      GOPILOT_MASTER_PUBLIC_URL: ${GOPILOT_MASTER_PUBLIC_URL:?set GOPILOT_MASTER_PUBLIC_URL in .env}
       GOPILOT_VAULT_KEY: ${GOPILOT_VAULT_KEY:?set GOPILOT_VAULT_KEY in .env}
 
 volumes:

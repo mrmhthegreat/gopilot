@@ -24,7 +24,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/mhmhthegreat/gopilot/internal/vault"
+	"github.com/mrmhthegreat/gopilot/internal/vault"
 )
 
 // InitialKeyID is the key_id the legacy master_keys-blob signing key is

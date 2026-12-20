@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mhmhthegreat/gopilot/internal/proto"
+	"github.com/mrmhthegreat/gopilot/internal/proto"
 )
 
 // fakeTerminalEventSink collects the events pushed via SetEventSender.

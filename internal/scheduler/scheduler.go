@@ -27,15 +27,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mhmhthegreat/gopilot/internal/audit"
-	"github.com/mhmhthegreat/gopilot/internal/auth"
-	"github.com/mhmhthegreat/gopilot/internal/backup"
-	"github.com/mhmhthegreat/gopilot/internal/cron"
-	"github.com/mhmhthegreat/gopilot/internal/deploy"
-	"github.com/mhmhthegreat/gopilot/internal/keepalive"
-	"github.com/mhmhthegreat/gopilot/internal/monitor"
-	"github.com/mhmhthegreat/gopilot/internal/notify"
-	"github.com/mhmhthegreat/gopilot/internal/ssl"
+	"github.com/mrmhthegreat/gopilot/internal/audit"
+	"github.com/mrmhthegreat/gopilot/internal/auth"
+	"github.com/mrmhthegreat/gopilot/internal/backup"
+	"github.com/mrmhthegreat/gopilot/internal/cron"
+	"github.com/mrmhthegreat/gopilot/internal/deploy"
+	"github.com/mrmhthegreat/gopilot/internal/keepalive"
+	"github.com/mrmhthegreat/gopilot/internal/monitor"
+	"github.com/mrmhthegreat/gopilot/internal/notify"
+	"github.com/mrmhthegreat/gopilot/internal/ssl"
 )
 
 // CommandSender sends typed actions to Agents (the hub adapter).
@@ -88,6 +88,8 @@ type Scheduler struct {
 	// time is only advanced on SUCCESS so a failed purge retries on the
 	// next sweep instead of silently sleeping for 24h).
 	purgeNext time.Time
+	// metricsPrunedAt is when old metric samples were last deleted.
+	metricsPrunedAt time.Time
 }
 
 // minuteKey returns a monotonically increasing "minute number" for the
@@ -263,9 +265,24 @@ func (s *Scheduler) sweepOnce(ctx context.Context) {
 	// AUTH-EXP maintenance: purge refresh-token rows past their lifetime
 	// once a day (guarded so the cheap DELETE only runs when due).
 	s.purgeRefreshTokens()
+	s.pruneMetrics()
 	s.keepaliveSweep(ctx)
 	s.monitorSweep(ctx)
 	s.offlineSweep(ctx)
+}
+
+// pruneMetrics deletes old metric samples once an hour, so the database does
+// not grow without bound. It only runs on the sweep loop: no lock needed.
+func (s *Scheduler) pruneMetrics() {
+	now := time.Now()
+	if s.deps.Monitor == nil || now.Sub(s.metricsPrunedAt) < time.Hour {
+		return
+	}
+	if err := s.deps.Monitor.PruneMetrics(now); err != nil {
+		s.logErr("prune metrics", err)
+		return
+	}
+	s.metricsPrunedAt = now
 }
 
 // keepaliveSweep runs the Keep-Alive Check for every server whose settings
@@ -560,8 +577,21 @@ func (s *Scheduler) executeJob(ctx context.Context, serverID int64, jobType, par
 		if url == "" {
 			return "skipped: url param required"
 		}
-		if _, err := s.deps.Agent.SendCommand(serverID, "health.check", map[string]any{"url": url}); err != nil {
+		reply, err := s.deps.Agent.SendCommand(serverID, "health.check", map[string]any{"url": url})
+		if err != nil {
 			return "failed: " + err.Error()
+		}
+		// The Agent reports an unhealthy URL as ok=false in a normal reply.
+		var res struct {
+			OK     *bool  `json:"ok"`
+			Status int    `json:"status"`
+			Error  string `json:"error"`
+		}
+		if json.Unmarshal([]byte(reply), &res) == nil && res.OK != nil && !*res.OK {
+			if res.Error != "" {
+				return "failed: " + res.Error
+			}
+			return fmt.Sprintf("failed: HTTP %d", res.Status)
 		}
 		return "success"
 	case "db_dump", "log_rotate":

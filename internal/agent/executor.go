@@ -2,7 +2,7 @@ package agent
 
 // executor.go: the typed-action allowlist. The Agent accepts ONLY these
 // actions, each validated against a strict schema. There is NO shell.exec
-// action. See docs/ARCHITECTURE.md section 7.2.
+// action. See docs/ARCHITECTURE.md
 //
 // Every action uses exec.Command with an argument array — NEVER sh -c with
 // user input. Every input is validated (domain regex, path-within-base,
@@ -19,7 +19,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/mhmhthegreat/gopilot/internal/proto"
+	"github.com/mrmhthegreat/gopilot/internal/proto"
 )
 
 // Executor dispatches typed actions to their handlers.
@@ -171,10 +171,8 @@ func (e *Executor) registerAll() {
 // --- shared validation helpers ---
 
 var (
-	domainRegex   = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$`)
-	unitNameRegex = regexp.MustCompile(`^[a-zA-Z0-9@_.-]+\.service$`)
-	urlRegex      = regexp.MustCompile(`^https?://[a-zA-Z0-9.\-]+(:[0-9]+)?(/[/a-zA-Z0-9.\-]*)?$`)
-	gitURLRegex   = regexp.MustCompile(`^(https://[a-zA-Z0-9.\-]+/[a-zA-Z0-9._\-/]+\.git|ssh://git@[a-zA-Z0-9.\-]+(:[0-9]+)?/[a-zA-Z0-9._\-/]+\.git)$`)
+	domainRegex = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$`)
+	gitURLRegex = regexp.MustCompile(`^(https://[a-zA-Z0-9.\-]+/[a-zA-Z0-9._\-/]+\.git|ssh://git@[a-zA-Z0-9.\-]+(:[0-9]+)?/[a-zA-Z0-9._\-/]+\.git)$`)
 	// gitBranchRegex accepts sane branch/tag names ("main", "release/1.2",
 	// "feat_new-thing"). ".." and segment-leading dots are refused via the
 	// double-dot check in the git.clone handler.
@@ -190,11 +188,6 @@ var (
 	// the only characters present are lowercase letters, digits, and
 	// underscores with a leading letter/underscore (C-09).
 	pgUsernameRegex = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
-
-	// backupTargetRegex validates the `target` param of backup.create. It
-	// forbids `/`, `..`, leading dots, and any character that could escape
-	// the /var/backups/gopilot/ prefix (H-07).
-	backupTargetRegex = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,127}$`)
 
 	// healthURLRegex restricts health.check URLs to loopback only (H-13). The
 	// master may only ask the agent to probe its OWN services on 127.0.0.1,
@@ -268,6 +261,37 @@ func hasDotDotComponent(p string) bool {
 	return false
 }
 
+// resolveExisting resolves the symlinks in the part of a path that exists and
+// re-joins the rest. A target that does not exist yet (a new file, possibly in
+// new directories) is resolved from its nearest existing ancestor: a symlink
+// anywhere above it would otherwise redirect the write.
+// A dangling symlink counts by where it points, because writing creates that.
+func resolveExisting(path string) (string, error) { return resolveFrom(path, 40) }
+
+func resolveFrom(path string, linksLeft int) (string, error) {
+	for dir, rest := path, ""; ; dir, rest = filepath.Dir(dir), filepath.Join(filepath.Base(dir), rest) {
+		resolved, err := filepath.EvalSymlinks(dir)
+		if err == nil {
+			return filepath.Join(resolved, rest), nil
+		}
+		if !os.IsNotExist(err) {
+			return "", err
+		}
+		if target, lerr := os.Readlink(dir); lerr == nil { // dangling symlink
+			if linksLeft == 0 {
+				return "", fmt.Errorf("too many symlinks")
+			}
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(filepath.Dir(dir), target)
+			}
+			return resolveFrom(filepath.Join(target, rest), linksLeft-1)
+		}
+		if dir == filepath.Dir(dir) {
+			return path, nil
+		}
+	}
+}
+
 // validatePath checks that a path is within an allowed base, BOTH lexically
 // AND after resolving symlinks. This closes the symlink-escape hole where a
 // deployed app could contain a symlink to /etc/shadow and have it read,
@@ -288,25 +312,32 @@ func validatePath(p string) error {
 	if !matchesAllowedBase(cleaned) {
 		return fmt.Errorf("path %q is outside allowed bases", p)
 	}
-	// Resolve symlinks. If the leaf does not exist yet (file.write to a new
-	// file, mkdir, rename destination), resolve the parent and re-join, so a
-	// symlinked DIRECTORY cannot redirect the write outside the bases.
-	resolved, err := filepath.EvalSymlinks(cleaned)
+	resolved, err := resolveExisting(cleaned)
 	if err != nil {
-		if os.IsNotExist(err) {
-			if dirResolved, derr := filepath.EvalSymlinks(filepath.Dir(cleaned)); derr == nil {
-				resolved = filepath.Join(dirResolved, filepath.Base(cleaned))
-			} else {
-				// Nothing on the path exists yet; the lexical checks above are
-				// the only ones that apply.
-				resolved = cleaned
-			}
-		} else {
-			return fmt.Errorf("path %q: %w", p, err)
-		}
+		return fmt.Errorf("path %q: %w", p, err)
 	}
 	if resolved != cleaned && !matchesAllowedBase(resolved) {
 		return fmt.Errorf("path %q resolves to %q which is outside allowed bases (symlink escape blocked)", p, resolved)
+	}
+	return nil
+}
+
+// managedDotFiles are the hidden files GoPilot itself keeps in a project root.
+var managedDotFiles = map[string]bool{".env": true, deployKeyFile: true}
+
+// validateManagedPath is validatePath for writing: it also accepts GoPilot's
+// own hidden files. All other hidden files stay off limits, and reading .env
+// back through the file actions is still refused because it holds secrets.
+func validateManagedPath(p string) error {
+	cleaned := filepath.Clean(strings.TrimSpace(p))
+	if !managedDotFiles[filepath.Base(cleaned)] {
+		return validatePath(p)
+	}
+	if err := validatePath(filepath.Dir(cleaned)); err != nil {
+		return err
+	}
+	if fi, err := os.Lstat(cleaned); err == nil && !fi.Mode().IsRegular() {
+		return fmt.Errorf("path %q is not a regular file", p)
 	}
 	return nil
 }

@@ -118,6 +118,9 @@ func (s *Server) handleBackupFilesList(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "not_found", "message": "backup not found"}})
 		return
 	}
+	if !s.canAccessServer(c, ownerSid) {
+		return
+	}
 	files, err := s.backup.Files(bid)
 	if err != nil {
 		s.log.Error("backup files list", "err", err, "backup", bid)

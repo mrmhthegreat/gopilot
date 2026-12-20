@@ -168,13 +168,16 @@ func (s *Service) RunNow(serverID int64) error {
 
 	// Record the run regardless of success/failure.
 	now := time.Now()
-	s.db.Exec(
+	_, recErr := s.db.Exec(
 		`UPDATE keepalive_settings SET last_run_at = ?, last_run_duration = ?, updated_at = ? WHERE server_id = ?`,
 		now, duration, now, serverID,
 	)
 
 	if err != nil {
 		return fmt.Errorf("keepalive.run: %w", err)
+	}
+	if recErr != nil {
+		return fmt.Errorf("record keep-alive run: %w", recErr)
 	}
 	return nil
 }

@@ -16,7 +16,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	"github.com/mhmhthegreat/gopilot/internal/openapi"
+	"github.com/mrmhthegreat/gopilot/internal/openapi"
 )
 
 // registerOpenAPIRoutes wires /openapi.json and /docs (both public).

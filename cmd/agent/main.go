@@ -2,7 +2,7 @@
 //
 // The Agent connects outbound to the Master over mTLS, verifies every
 // command's Ed25519 signature, and executes typed actions only (no shell
-// strings). See docs/ARCHITECTURE.md section 2.2.
+// strings). See docs/ARCHITECTURE.md
 package main
 
 import (
@@ -17,7 +17,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mhmhthegreat/gopilot/internal/agent"
+	"github.com/mrmhthegreat/gopilot/internal/agent"
 )
 
 func main() {

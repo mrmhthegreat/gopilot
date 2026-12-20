@@ -1,6 +1,6 @@
 // Small enhancements. The page works without JavaScript.
 (function () {
-  var REPO = "mhmhthegreat/gopilot";
+  var REPO = "mrmhthegreat/gopilot";
 
   // Copy button for the install commands.
   var btn = document.getElementById("copy");

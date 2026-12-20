@@ -32,8 +32,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 
-	"github.com/mhmhthegreat/gopilot/internal/auth"
-	"github.com/mhmhthegreat/gopilot/internal/notify"
+	"github.com/mrmhthegreat/gopilot/internal/auth"
+	"github.com/mrmhthegreat/gopilot/internal/notify"
 )
 
 // wsUpgrader is the shared upgrader for the four UI WebSocket endpoints.
@@ -176,6 +176,14 @@ func (s *Server) handleWSDeploy(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "invalid_project_id"}})
 		return
 	}
+	var serverID int64
+	if err := s.auth.DB().QueryRow(`SELECT server_id FROM projects WHERE id = ?`, pid).Scan(&serverID); err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "not_found", "message": "project not found"}})
+		return
+	}
+	if !s.canAccessServer(c, serverID) {
+		return
+	}
 	ws, ok := wsUpgrade(c)
 	if !ok {
 		return
@@ -262,6 +270,9 @@ func (s *Server) handleWSMetrics(c *gin.Context) {
 	sid, err := strconv.ParseInt(c.Param("serverId"), 10, 64)
 	if err != nil || sid <= 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "invalid_server_id"}})
+		return
+	}
+	if !s.canAccessServer(c, sid) {
 		return
 	}
 	if s.monitor == nil {
@@ -360,6 +371,11 @@ func (s *Server) handleWSNotifications(c *gin.Context) {
 		case evt, open := <-events:
 			if !open {
 				events = nil
+				continue
+			}
+			// Access can change while the socket is open, so look it up
+			// per event. Events without a server go to admins only.
+			if ids, all, err := s.accessibleServers(c); err != nil || (!all && !ids[evt.ServerID]) {
 				continue
 			}
 			if err := wsWriteJSON(ws, evt); err != nil {

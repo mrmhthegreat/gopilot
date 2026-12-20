@@ -2,7 +2,7 @@ package auth
 
 // brute.go: brute-force protection with a CAPPED exponential backoff.
 //
-// Design (see docs/THREAT_MODEL.md section 6.4):
+// Design (see docs/THREAT_MODEL.md):
 //   - Per-account: exponential backoff starting at 1s, doubling, CAPPED at
 //     MaxBackoff (15 min). Resets on successful login. The cap means an
 //     attacker cannot drive the delay to hours/days and lock the real admin

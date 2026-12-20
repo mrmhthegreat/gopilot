@@ -171,3 +171,13 @@ ol.steps li::before { content: counter(step); position: absolute; left: 0; top: 
   .topnav { gap: 1rem; font-size: 0.92rem; }
   .features > div { padding: 1.1rem 1.1rem; }
 }
+
+/* Landing page screenshots and links */
+.shot { display: block; width: 100%; height: auto; margin-top: 2.5rem; border: 1px solid var(--line); border-radius: 12px; }
+.more { margin: 1.6rem 0 0; }
+.features h3 { font-family: var(--sans); }
+section.block .intro { color: var(--muted); max-width: 38rem; margin: 0.8rem auto 2rem; }
+section.block h2 + .features, section.block h2 + .points, section.block h2 + .doclist { margin-top: 2rem; }
+.hero h1 { font-size: clamp(2.4rem, 6vw, 3.9rem); text-wrap: balance; max-width: 16ch; margin-inline: auto; }
+.hero .lede { margin-top: 1.2rem; max-width: 40rem; }
+.doc col { width: auto !important; }

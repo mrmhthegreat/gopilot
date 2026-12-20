@@ -2,7 +2,7 @@ package auth
 
 // setup_token.go: one-time first-admin setup tokens.
 //
-// See docs/THREAT_MODEL.md section 4. The setup token is:
+// See docs/THREAT_MODEL.md The setup token is:
 //   - printed to stdout at first start
 //   - written to <data_dir>/setup-token (mode 0600)
 //   - single-use (enforced atomically via BEGIN IMMEDIATE + RowsAffected)

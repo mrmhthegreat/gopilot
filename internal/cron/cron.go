@@ -19,7 +19,7 @@ var AllowlistedTypes = map[string]bool{
 	"db_dump": true, "log_rotate": true,
 }
 
-var cronRegex = regexp.MustCompile(`^(\*|[0-9,\-\/]+)\s+(\*|[0-9,\-\/]+)\s+(\*|[0-9,\-\/]+)\s+(\*|[0-9,\-\/]+)\s+(\*|[0-9,\-\/]+)$`)
+var cronRegex = regexp.MustCompile(`^[0-9*,/-]+(\s+[0-9*,/-]+){4}$`)
 
 // Job is a cron job.
 type Job struct {
@@ -138,11 +138,7 @@ func Matches(expr string, t time.Time) bool {
 	hour := t.Hour()
 	dom := t.Day()
 	month := int(t.Month())
-	// Convert Sunday=0 to 7 for the dow field, keeping 0 and 7 equal.
-	dow := int(t.Weekday())
-	if dow == 0 {
-		dow = 7
-	}
+	dow := int(t.Weekday()) // Sunday = 0
 	mMin, err := fieldMatches(fields[0], minute, 0, 59)
 	if err != nil || !mMin {
 		return false
@@ -162,6 +158,9 @@ func Matches(expr string, t time.Time) bool {
 	mDow, err := fieldMatches(fields[4], dow, 0, 7)
 	if err != nil {
 		return false
+	}
+	if dow == 0 && !mDow { // Sunday may also be written as 7
+		mDow, _ = fieldMatches(fields[4], 7, 0, 7)
 	}
 	// Vixie-cron DOM/DOW rule.
 	domRestricted := fields[2] != "*"
@@ -187,7 +186,7 @@ func fieldMatches(field string, val, min, max int) (bool, error) {
 }
 
 // itemMatches evaluates one comma-separated item: "*", "a", "a-b",
-// "*/n", "a-b/n" (with 0 and 7 both meaning Sunday in the dow field).
+// "*/n", "a-b/n".
 func itemMatches(item string, val, min, max int) (bool, error) {
 	if item == "" {
 		return false, errors.New("empty cron item")
@@ -204,10 +203,7 @@ func itemMatches(item string, val, min, max int) (bool, error) {
 		step = n
 	}
 	lo, hi := min, max
-	switch {
-	case base == "*":
-		// full range
-	default:
+	if base != "*" {
 		if i := strings.Index(base, "-"); i >= 0 {
 			loStr, hiStr := base[:i], base[i+1:]
 			l, err := strconv.Atoi(loStr)
@@ -218,19 +214,11 @@ func itemMatches(item string, val, min, max int) (bool, error) {
 			if err != nil {
 				return false, fmt.Errorf("invalid range %q", base)
 			}
-			// Day-of-week: 0 and 7 are both Sunday.
-			if l == 0 && min == 0 && max == 7 {
-				l = 7
-			}
 			lo, hi = l, h
 		} else {
 			v, err := strconv.Atoi(base)
 			if err != nil {
 				return false, fmt.Errorf("invalid value %q", base)
-			}
-			// Day-of-week: 0 and 7 are both Sunday.
-			if v == 0 && min == 0 && max == 7 {
-				v = 7
 			}
 			lo, hi = v, v
 		}

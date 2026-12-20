@@ -124,7 +124,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          PKG=github.com/mhmhthegreat/gopilot/internal/version
+          PKG=github.com/mrmhthegreat/gopilot/internal/version
           LDFLAGS="-s -w -X ${PKG}.Version=${VERSION} -X ${PKG}.Commit=${GITHUB_SHA}"
 
           # build <cmd dir> <binary name inside the archive> <archive name>
@@ -137,7 +137,8 @@ jobs:
           }
 
           build master gopilot-master gopilot-master
-          build agent  gopilot-agent  gopilot-agent
+          # The Agent manages Linux servers and only builds for Linux.
+          if [ "${GOOS}" = linux ]; then build agent gopilot-agent gopilot-agent; fi
           build cli    gopilot        gopilot-cli
 
       - uses: actions/upload-artifact@v4

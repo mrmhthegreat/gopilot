@@ -33,7 +33,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/mhmhthegreat/gopilot/internal/server/hosts"
+	"github.com/mrmhthegreat/gopilot/internal/server/hosts"
 )
 
 // --- key parsing / token generation ---

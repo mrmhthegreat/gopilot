@@ -41,7 +41,7 @@ jobs:
           pandoc --version | head -n 1
 
       - name: Build
-        run: ./site/build.sh
+        run: bash site/build.sh
 
       - name: Check internal links
         run: |

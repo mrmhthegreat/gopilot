@@ -26,7 +26,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/mhmhthegreat/gopilot/internal/vault"
+	"github.com/mrmhthegreat/gopilot/internal/cron"
+	"github.com/mrmhthegreat/gopilot/internal/vault"
 )
 
 const (
@@ -115,6 +116,10 @@ func (s *Service) Create(serverID int64, btype, target, schedule string, retenti
 	}
 	if target == "" {
 		return nil, errors.New("target is required (absolute path on the server, e.g. /var/www/mysite)")
+	}
+
+	if schedule != "" && !cron.IsValidSchedule(schedule) {
+		return nil, fmt.Errorf("invalid schedule %q (expected five cron fields, for example 0 3 * * *)", schedule)
 	}
 
 	encKeyVaultJSON := ""
@@ -208,8 +213,11 @@ func (s *Service) Run(backupID int64) (*BackupFile, error) {
 		return nil, err
 	}
 	var rr runResult
-	if err := json.Unmarshal([]byte(respJSON), &rr); err != nil || rr.Path == "" {
+	if err := json.Unmarshal([]byte(respJSON), &rr); err != nil {
 		return nil, fmt.Errorf("parse backup.create response: %w (raw: %.200s)", err, respJSON)
+	}
+	if rr.Path == "" {
+		return nil, fmt.Errorf("backup.create response has no archive path (raw: %.200s)", respJSON)
 	}
 	now := time.Now()
 	res, err := s.db.Exec(
@@ -393,8 +401,9 @@ func (s *Service) Files(backupID int64) ([]BackupFile, error) {
 }
 
 // List returns all backup jobs for a server.
+// List returns the backup jobs of one server, or of all servers for id 0.
 func (s *Service) List(serverID int64) ([]Backup, error) {
-	rows, err := s.db.Query(`SELECT id, server_id, type, target, schedule, retention_count, encryption, target_type, last_run_at, next_run_at, created_at FROM backups WHERE server_id = ?`, serverID)
+	rows, err := s.db.Query(`SELECT id, server_id, type, target, schedule, retention_count, encryption, target_type, last_run_at, next_run_at, created_at FROM backups WHERE ? = 0 OR server_id = ?`, serverID, serverID)
 	if err != nil {
 		return nil, err
 	}

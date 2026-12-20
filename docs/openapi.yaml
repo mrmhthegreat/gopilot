@@ -1,22 +1,20 @@
 # GoPilot OpenAPI 3.1 Specification
 #
-# This is a partial specification covering the core endpoints. It will be
-# extended and validated with spectral in CI. The full endpoint list is in
-# docs/API_OUTLINE.md.
+# Covers the most used endpoints. The full list is in docs/API.md.
 #
 openapi: 3.1.0
 info:
   title: GoPilot API
-  version: 0.1.3
+  version: 0.2.0
   description: |
-    GoPilot - Secure Server Control Center API.
-    See https://github.com/mhmhthegreat/gopilot
+    HTTP API of the GoPilot Master.
+    See https://github.com/mrmhthegreat/gopilot
   contact:
-    name: mhmhthegreat
+    name: mrmhthegreat
     email: mrmhthegreat@gmail.com
   license:
     name: MIT
-    url: https://github.com/mhmhthegreat/gopilot/blob/main/LICENSE
+    url: https://github.com/mrmhthegreat/gopilot/blob/main/LICENSE
 
 servers:
   - url: https://localhost:8443
@@ -466,7 +464,7 @@ paths:
     post:
       summary: Issue a Let's Encrypt certificate via the agent (certbot webroot)
       description: |
-        v0.1.2: the ACME account email is REQUIRED. The agent passes it to
+        The ACME account email is REQUIRED. The agent passes it to
         certbot -m; Let's Encrypt rejects placeholder addresses, so the
         request fails with 400 when the email is missing or invalid.
       parameters:
@@ -489,8 +487,7 @@ paths:
     get:
       summary: Read a file's content (Developer/Admin only)
       description: |
-        v0.1.2: Viewers are rejected with 403 — file read used to be available
-        to any user with server access, which let a Viewer fetch .env files.
+        Viewers are rejected with 403.
       parameters:
         - {name: id, in: path, required: true, schema: {type: integer}}
         - {name: path, in: query, required: true, schema: {type: string}}

@@ -22,14 +22,14 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/mhmhthegreat/gopilot/internal/agenthub"
-	"github.com/mhmhthegreat/gopilot/internal/audit"
-	"github.com/mhmhthegreat/gopilot/internal/auth"
-	"github.com/mhmhthegreat/gopilot/internal/ca"
-	"github.com/mhmhthegreat/gopilot/internal/proto"
-	"github.com/mhmhthegreat/gopilot/internal/server"
-	"github.com/mhmhthegreat/gopilot/internal/signing"
-	"github.com/mhmhthegreat/gopilot/internal/vault"
+	"github.com/mrmhthegreat/gopilot/internal/agenthub"
+	"github.com/mrmhthegreat/gopilot/internal/audit"
+	"github.com/mrmhthegreat/gopilot/internal/auth"
+	"github.com/mrmhthegreat/gopilot/internal/ca"
+	"github.com/mrmhthegreat/gopilot/internal/proto"
+	"github.com/mrmhthegreat/gopilot/internal/server"
+	"github.com/mrmhthegreat/gopilot/internal/signing"
+	"github.com/mrmhthegreat/gopilot/internal/vault"
 )
 
 // --- Master identity helpers ---
@@ -96,6 +96,30 @@ func newCmdAdapter(hub *agenthub.Hub) *hubCommandAdapter {
 // signed + mTLS agent channel as every other action.
 var _ server.AgentCommander = (*hubCommandAdapter)(nil)
 
+// commandTimeout returns how long to wait for an Agent's reply. Builds,
+// package installs and backups routinely take minutes; everything else should
+// answer quickly.
+func commandTimeout(action string, params map[string]any) time.Duration {
+	switch action {
+	case "git.clone", "pip.install", "npm.install", "npm.build", "cargo.build",
+		"go.build", "composer.install", "docker.pull", "docker.build", "db.install":
+		return 30 * time.Minute
+	case "backup.create", "backup.restore", "backup.test-restore":
+		return 60 * time.Minute
+	case "file.extract", "file.git-pull", "docker.run", "docker.scan":
+		return 10 * time.Minute
+	case "ssl.issue", "ssl.renew", "security.fail2ban", "security.auto-updates", "security.ufw":
+		return 5 * time.Minute
+	case "keepalive.run":
+		if minutes, ok := params["duration_minutes"].(int); ok && minutes > 0 {
+			return time.Duration(minutes)*time.Minute + 2*time.Minute
+		}
+		return 32 * time.Minute
+	default:
+		return 30 * time.Second
+	}
+}
+
 // SendCommand implements nginx.CommandSender and ssl.CommandSender.
 func (a *hubCommandAdapter) SendCommand(serverID int64, action string, params map[string]any) (string, error) {
 	var serverUUID string
@@ -109,7 +133,7 @@ func (a *hubCommandAdapter) SendCommand(serverID int64, action string, params ma
 		Action:    action,
 		Params:    params,
 	}
-	resp, err := a.hub.Send(serverUUID, cmd, 30*time.Second)
+	resp, err := a.hub.Send(serverUUID, cmd, commandTimeout(action, params))
 	if err != nil {
 		return "", err
 	}
@@ -159,11 +183,8 @@ func maybePrintSetupToken(authSvc *auth.Service, database *sql.DB, dataDir strin
 	fmt.Printf("\n=== GoPilot first-run setup ===\n")
 	fmt.Printf("A one-time setup token has been written to:\n  %s\n", tokenPath)
 	fmt.Printf("(mode 0600, readable only by this user.)\n\n")
-	fmt.Printf("Read it locally, then POST it to /api/auth/register:\n")
-	fmt.Printf("  TOKEN=$(cat %s)\n", tokenPath)
-	fmt.Printf("  curl -k -X POST https://localhost:8443/api/auth/register \\\n")
-	fmt.Printf("    -H 'Content-Type: application/json' \\\n")
-	fmt.Printf("    -d '{\"setup_token\":\"'\"$TOKEN\"'\",\"username\":\"admin\",\"password\":\"...\"}'\n\n")
+	fmt.Printf("Open the web UI (port 8443) and create the first admin with this token.\n")
+	fmt.Printf("It is valid for 15 minutes. Restart the Master to get a new one.\n\n")
 	logger.Info("first-run setup token generated", "path", tokenPath)
 	return nil
 }

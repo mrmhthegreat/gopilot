@@ -1,8 +1,8 @@
 // Package version holds build information. The release workflow stamps these
 // values at link time:
 //
-//	-X github.com/mhmhthegreat/gopilot/internal/version.Version=1.2.3
-//	-X github.com/mhmhthegreat/gopilot/internal/version.Commit=<git sha>
+//	-X github.com/mrmhthegreat/gopilot/internal/version.Version=1.2.3
+//	-X github.com/mrmhthegreat/gopilot/internal/version.Commit=<git sha>
 package version
 
 // Version is the release version ("dev" for local builds).

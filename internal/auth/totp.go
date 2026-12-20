@@ -2,7 +2,7 @@ package auth
 
 // totp.go: TOTP (RFC 6238) for 2FA, plus Argon2id-hashed recovery codes.
 //
-// Design (see docs/THREAT_MODEL.md section 6.3 and 9.4):
+// Design (see docs/THREAT_MODEL.md):
 //   - TOTP secret: 20+ bytes, base32-encoded, stored vault-encrypted in the
 //     DB (CRYPTO-6 / C-12 fix). Decrypted only at verify time.
 //   - Recovery codes: 10 codes, 16 chars base32 (~80 bits), Argon2id-hashed

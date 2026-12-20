@@ -1,6 +1,6 @@
 // Package nginx implements the Nginx site manager.
 //
-// Design (see docs/ARCHITECTURE.md and docs/THREAT_MODEL.md section 7.2):
+// Design (see docs/ARCHITECTURE.md and docs/THREAT_MODEL.md):
 //
 // Security principles:
 //   - Site configs are generated FROM templates using validated fields,

@@ -1,6 +1,6 @@
 // Package deploy implements deployment wizards .
 //
-// Design (see docs/ARCHITECTURE.md and docs/THREAT_MODEL.md section 6.3,
+// Design (see docs/ARCHITECTURE.md and docs/THREAT_MODEL.md,
 // I3 honest):
 //
 // Supported runtimes: Python (3.10/3.11/3.12), Node (18/20/22), Go, Rust,
@@ -40,6 +40,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -111,7 +112,7 @@ func validateStartCommand(cmd string) error {
 	case '+', '!', '@', '-', ':':
 		return fmt.Errorf("start command must not begin with %q: systemd parses it as a special Exec prefix (a leading '+' runs the command with full privileges, bypassing User= and the sandbox options)", string(cmd[0]))
 	}
-	if c := cmd[0]; c != '/' && !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') {
+	if c := cmd[0]; c != '/' && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') {
 		return errors.New(`start command must begin with an absolute path ("/usr/bin/node ...") or a simple command name ("node ...")`)
 	}
 	return nil
@@ -144,6 +145,7 @@ type Project struct {
 	// deployKeyPEM is set in Deploy() when the project has a deploy key
 	// and the source URL is an SSH URL. Unexported for the same reason.
 	deployKeyPEM string
+	commit       string // commit to deploy; empty = tip of the branch
 }
 
 type Deployment struct {
@@ -228,7 +230,7 @@ func validateRuntimeVersion(runtime, version string) error {
 		RuntimeNode:    {"18": true, "20": true, "22": true},
 		RuntimeLaravel: {"8.1": true, "8.2": true, "8.3": true},
 	}[runtime]
-	if valid == nil || len(valid) == 0 {
+	if len(valid) == 0 {
 		return nil
 	}
 	if !valid[version] {
@@ -275,10 +277,17 @@ type Service struct {
 	// (they are persisted to deployments.log_path at that point).
 	logsMu sync.Mutex
 	logs   map[int64][]string
+
+	// How long a freshly restarted app gets to become healthy.
+	healthAttempts int
+	healthInterval time.Duration
 }
 
 func NewService(db *sql.DB, agent CommandSender) *Service {
-	return &Service{db: db, agent: agent, logs: map[int64][]string{}}
+	return &Service{
+		db: db, agent: agent, logs: map[int64][]string{},
+		healthAttempts: 15, healthInterval: 2 * time.Second,
+	}
 }
 
 // StepLogger receives one progress line per deploy step.
@@ -692,7 +701,16 @@ func (s *Service) DeployCommit(projectID int64, triggeredBy, triggerIP, commit s
 	if err != nil {
 		return nil, err
 	}
+	defer s.dropLog(dep.ID)
 	return s.runDeployment(dep, p)
+}
+
+// dropLog forgets the in-memory log of a finished deployment; it has been
+// saved on the deployment row by then.
+func (s *Service) dropLog(depID int64) {
+	s.logsMu.Lock()
+	delete(s.logs, depID)
+	s.logsMu.Unlock()
 }
 
 // StartDeploy begins a deployment IN THE BACKGROUND and returns the running
@@ -707,10 +725,8 @@ func (s *Service) StartDeploy(projectID int64, triggeredBy, triggerIP, commit st
 		return nil, err
 	}
 	go func() {
+		defer s.dropLog(dep.ID)
 		_, _ = s.runDeployment(dep, p)
-		s.logsMu.Lock()
-		delete(s.logs, dep.ID) // persisted to the row at finish
-		s.logsMu.Unlock()
 	}()
 	return dep, nil
 }
@@ -758,7 +774,7 @@ func (s *Service) runDeployment(dep *Deployment, p *Project) (*Deployment, error
 
 	fail := func(stage, msg string) (*Deployment, error) {
 		log("%s: %s", stage, msg)
-		s.finishDeploymentLog(depID, "failed", stage+": "+msg)
+		s.finishDeploymentLog(depID, "failed", "") // the reason is already the last log line
 		dep.Status = "failed"
 		s.notifyDeploy(p.Name, release, "failed", stage+": "+msg)
 		return dep, fmt.Errorf("%s: %s", stage, msg)
@@ -774,6 +790,7 @@ func (s *Service) runDeployment(dep *Deployment, p *Project) (*Deployment, error
 		return fail("prepare env", err.Error())
 	}
 	p.envContent = envContent
+	p.commit = dep.CommitHash
 	if strings.HasPrefix(p.SourceURL, "ssh://") {
 		keyPEM, err := s.loadDeployKeyPEM(projectID)
 		if err != nil {
@@ -814,43 +831,32 @@ func (s *Service) runDeployment(dep *Deployment, p *Project) (*Deployment, error
 		return fail("symlink swap", err.Error())
 	}
 
+	// rollBack restores the previous release after a failed restart or
+	// health check, and describes the outcome for the failure message.
+	rollBack := func(reason string) string {
+		if previous == "" {
+			return "no previous release to roll back to"
+		}
+		log("%s failed; rolling back to %s", reason, previous)
+		if err := s.activateRelease(p, previous); err != nil {
+			return "rollback failed: " + err.Error()
+		}
+		return "rolled back to " + previous
+	}
+
 	// 3. Restart the service (the unit runs from <root>/current).
 	log("restarting gopilot-%s.service", p.Name)
-	if _, err := s.agent.SendCommand(p.ServerID, "systemd.restart", map[string]any{
-		"unit": "gopilot-" + p.Name + ".service",
-	}); err != nil {
-		return fail("service restart", err.Error())
+	if err := s.restartService(p); err != nil {
+		return fail("service restart ("+rollBack("service restart")+")", err.Error())
 	}
 
 	// 4. Health-check the NEW release. If it fails, roll the symlink
-	//    back to the previous release and restart again (best effort —
-	//    the rollback result is reported in the failure message).
-	log("health check (http://127.0.0.1:%d/healthz)", func() int {
-		if p.Port != nil {
-			return *p.Port
-		}
-		return 0
-	}())
+	//    back to the previous release and restart again.
+	if p.Port != nil {
+		log("health check (http://127.0.0.1:%d/healthz)", *p.Port)
+	}
 	if err := s.healthCheck(p); err != nil {
-		rollbackMsg := "no previous release to roll back to"
-		if previous != "" {
-			log("health check failed; rolling back to %s", previous)
-			if _, rbErr := s.agent.SendCommand(p.ServerID, "file.symlink", map[string]any{
-				"target": p.RootPath + "/releases/" + previous,
-				"link":   p.RootPath + "/current",
-			}); rbErr == nil {
-				if _, rbErr2 := s.agent.SendCommand(p.ServerID, "systemd.restart", map[string]any{
-					"unit": "gopilot-" + p.Name + ".service",
-				}); rbErr2 == nil {
-					rollbackMsg = "rolled back to " + previous
-				} else {
-					rollbackMsg = "rollback restart failed: " + rbErr2.Error()
-				}
-			} else {
-				rollbackMsg = "rollback symlink failed: " + rbErr.Error()
-			}
-		}
-		return fail("health check (rolled back: "+rollbackMsg+")", err.Error())
+		return fail("health check ("+rollBack("health check")+")", err.Error())
 	}
 
 	_, _ = s.db.Exec(`UPDATE projects SET current_release = ?, status = 'running', updated_at = ? WHERE id = ?`, release, time.Now(), projectID)
@@ -888,24 +894,19 @@ func (s *Service) Rollback(projectID int64, triggeredBy string) (*Deployment, er
 	if prevRelease == "" {
 		return nil, errors.New("no previous release to roll back to")
 	}
-	if _, err := s.agent.SendCommand(p.ServerID, "file.symlink", map[string]any{
-		"target": p.RootPath + "/releases/" + prevRelease,
-		"link":   p.RootPath + "/current",
-	}); err != nil {
-		return nil, fmt.Errorf("rollback symlink: %w", err)
-	}
-	if _, err := s.agent.SendCommand(p.ServerID, "systemd.restart", map[string]any{
-		"unit": "gopilot-" + p.Name + ".service",
-	}); err != nil {
-		return nil, fmt.Errorf("rollback restart: %w", err)
+	if err := s.activateRelease(p, prevRelease); err != nil {
+		return nil, fmt.Errorf("rollback: %w", err)
 	}
 	_, _ = s.db.Exec(`UPDATE projects SET current_release = ?, updated_at = ? WHERE id = ?`, prevRelease, time.Now(), projectID)
 	now := time.Now()
-	res, _ := s.db.Exec(
+	res, err := s.db.Exec(
 		`INSERT INTO deployments (project_id, release, status, started_at, finished_at, triggered_by, created_at)
                  VALUES (?, ?, 'rolled_back', ?, ?, ?, ?)`,
 		projectID, prevRelease, now, now, triggeredBy, now,
 	)
+	if err != nil {
+		return nil, fmt.Errorf("record rollback: %w", err)
+	}
 	depID, _ := res.LastInsertId()
 	dep := &Deployment{ID: depID, ProjectID: projectID, Release: prevRelease, Status: "rolled_back", StartedAt: now, TriggeredBy: triggeredBy, CreatedAt: now}
 	// Health-check the restored release so the UI can report an honest
@@ -919,13 +920,18 @@ func (s *Service) Rollback(projectID int64, triggeredBy string) (*Deployment, er
 	return dep, nil
 }
 
-// previousRelease finds the newest successful release that is not the
-// currently running one.
+// previousRelease finds the newest successful release that was deployed before
+// the currently running one. Looking only at "not the current release" would
+// make a second rollback jump forward to the release just rolled back from.
 func (s *Service) previousRelease(projectID int64, current string) (string, error) {
 	var prevRelease string
 	err := s.db.QueryRow(
-		`SELECT release FROM deployments WHERE project_id = ? AND status = 'success' AND release != ? ORDER BY started_at DESC LIMIT 1`,
-		projectID, current,
+		`SELECT release FROM deployments
+		 WHERE project_id = ? AND status = 'success' AND release != ?
+		   AND id < COALESCE((SELECT MAX(id) FROM deployments
+		                      WHERE project_id = ? AND release = ? AND status = 'success'), 9223372036854775807)
+		 ORDER BY id DESC LIMIT 1`,
+		projectID, current, projectID, current,
 	).Scan(&prevRelease)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
@@ -933,14 +939,62 @@ func (s *Service) previousRelease(projectID int64, current string) (string, erro
 	return prevRelease, err
 }
 
+// activateRelease points <root>/current at a release and restarts the service.
+func (s *Service) activateRelease(p *Project, release string) error {
+	if _, err := s.agent.SendCommand(p.ServerID, "file.symlink", map[string]any{
+		"target": p.RootPath + "/releases/" + release,
+		"link":   p.RootPath + "/current",
+	}); err != nil {
+		return fmt.Errorf("symlink: %w", err)
+	}
+	if err := s.restartService(p); err != nil {
+		return fmt.Errorf("restart: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) restartService(p *Project) error {
+	_, err := s.agent.SendCommand(p.ServerID, "systemd.restart", map[string]any{
+		"unit": "gopilot-" + p.Name + ".service",
+	})
+	return err
+}
+
+// healthCheck waits for the app to answer on its port. The Agent reports an
+// unhealthy app as {"ok": false} in a successful reply, so the reply itself
+// must be inspected. The check is retried because an app needs a moment to
+// start listening after a restart. A 404 counts as healthy: the app is up and
+// simply has no /healthz route.
 func (s *Service) healthCheck(p *Project) error {
 	if p.Port == nil {
 		return nil
 	}
-	_, err := s.agent.SendCommand(p.ServerID, "health.check", map[string]any{
-		"url": fmt.Sprintf("http://127.0.0.1:%d/healthz", *p.Port),
-	})
-	return err
+	var last error
+	for attempt := 0; attempt < s.healthAttempts; attempt++ {
+		if attempt > 0 {
+			time.Sleep(s.healthInterval)
+		}
+		reply, err := s.agent.SendCommand(p.ServerID, "health.check", map[string]any{
+			"url": fmt.Sprintf("http://127.0.0.1:%d/healthz", *p.Port),
+		})
+		if err != nil {
+			return err
+		}
+		var res struct {
+			OK     *bool  `json:"ok"`
+			Status int    `json:"status"`
+			Error  string `json:"error"`
+		}
+		if json.Unmarshal([]byte(reply), &res) != nil || res.OK == nil || *res.OK || res.Status == 404 {
+			return nil
+		}
+		if res.Error != "" {
+			last = errors.New(res.Error)
+		} else {
+			last = fmt.Errorf("the app answered with HTTP %d", res.Status)
+		}
+	}
+	return last
 }
 
 func (s *Service) finishDeployment(id int64, status, logMsg string) {

@@ -7,9 +7,9 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
-	"github.com/mhmhthegreat/gopilot/internal/auth"
-	"github.com/mhmhthegreat/gopilot/internal/keepalive"
-	"github.com/mhmhthegreat/gopilot/web"
+	"github.com/mrmhthegreat/gopilot/internal/auth"
+	"github.com/mrmhthegreat/gopilot/internal/keepalive"
+	"github.com/mrmhthegreat/gopilot/web"
 )
 
 // SetKeepaliveService wires the keep-alive service.
@@ -87,5 +87,5 @@ func (s *Server) handleKeepaliveRun(c *gin.Context) {
 
 func (s *Server) handleKeepalivePage(c *gin.Context) {
 	data := web.PageData{Title: "Keep-Alive", Active: "keepalive", Page: "keepalive.html", Username: c.GetString("username"), Role: c.GetString("role"), CSRFToken: s.csrfTokenForRequest(c), Nonce: c.GetString("csp_nonce"), ServerID: c.Param("id")}
-	s.renderer.RenderPageWithLayout(c.Writer, data)
+	s.renderPage(c, data)
 }

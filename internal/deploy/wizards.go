@@ -4,7 +4,7 @@ package deploy
 //
 // Each wizard sends a sequence of typed actions to the Agent. The Agent
 // runs them in the sandboxed build worker as the per-project unprivileged
-// user. See docs/ARCHITECTURE.md section 9.4 and docs/THREAT_MODEL.md I3.
+// user. See docs/ARCHITECTURE.md and docs/THREAT_MODEL.md I3.
 //
 // I3 fail-closed fix: the Agent's runSandboxed refuses to run build steps as
 // root, so every wizard FIRST creates the per-project system user via the
@@ -89,6 +89,9 @@ func cloneStep(p *Project, dir string) step {
 		"dest":        dir,
 		"branch":      p.Branch,
 		"system_user": p.SystemUser,
+	}
+	if p.commit != "" {
+		params["commit"] = p.commit
 	}
 	if p.deployKeyPEM != "" {
 		params["deploy_key"] = p.deployKeyPEM

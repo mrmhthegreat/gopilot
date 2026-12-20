@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # GoPilot install script.
 #
-# This script downloads and installs the GoPilot Master binary. It verifies
+# This script downloads and installs the GoPilot Master and Agent. It verifies
 # the SHA256 checksum and the cosign signature BEFORE installing. It will
 # refuse to install if verification fails.
 #
@@ -16,7 +16,7 @@
 set -euo pipefail
 
 # --- Config ---
-REPO="mhmhthegreat/gopilot"
+REPO="mrmhthegreat/gopilot"
 GITHUB_BASE="https://github.com/${REPO}/releases"
 INSTALL_DIR="/usr/local/bin"
 BINARY_NAME="gopilot-master"
@@ -58,54 +58,56 @@ if [[ -z "$VERSION" ]]; then
 fi
 
 # --- Download ---
-TARBALL="${BINARY_NAME}-${OS}-${ARCH}.tar.gz"
-DOWNLOAD_URL="${GITHUB_BASE}/download/${VERSION}/${TARBALL}"
-CHECKSUMS_URL="${GITHUB_BASE}/download/${VERSION}/checksums.txt"
-SIG_URL="${GITHUB_BASE}/download/${VERSION}/checksums.txt.sig"
-CERT_URL="${GITHUB_BASE}/download/${VERSION}/checksums.txt.pem"
+# The Agent is installed beside the Master, which uploads it to the servers
+# you add.
+ARCHIVES=("gopilot-master" "gopilot-agent")
+RELEASE_URL="${GITHUB_BASE}/download/${VERSION}"
 
-TMPDIR=$(mktemp -d)
-trap 'rm -rf "$TMPDIR"' EXIT
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
 
-echo "Downloading ${TARBALL}..."
-curl -fsSL -o "${TMPDIR}/${TARBALL}" "${DOWNLOAD_URL}"
+sha256() {
+    if command -v sha256sum &>/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | awk '{print $1}'
+}
 
 echo "Downloading checksums..."
-curl -fsSL -o "${TMPDIR}/checksums.txt" "${CHECKSUMS_URL}"
+curl -fsSL -o "${WORK}/checksums.txt" "${RELEASE_URL}/checksums.txt"
 
-# --- Verify checksum ---
-echo "Verifying SHA256 checksum..."
-EXPECTED=$(grep "${TARBALL}" "${TMPDIR}/checksums.txt" | awk '{print $1}')
-if [[ -z "$EXPECTED" ]]; then
-    echo "ERROR: ${TARBALL} not found in checksums.txt"
-    exit 1
-fi
-ACTUAL=$(sha256sum "${TMPDIR}/${TARBALL}" | awk '{print $1}')
-if [[ "$EXPECTED" != "$ACTUAL" ]]; then
-    echo "ERROR: checksum mismatch!"
-    echo "  Expected: ${EXPECTED}"
-    echo "  Actual:   ${ACTUAL}"
-    exit 1
-fi
-echo "Checksum OK."
+# --- Verify checksums ---
+# The Agent always runs on Linux, also when the Master runs on macOS.
+archive_name() {
+    if [[ "$1" == "gopilot-agent" ]]; then echo "$1-linux-${ARCH}.tar.gz"; else echo "$1-${OS}-${ARCH}.tar.gz"; fi
+}
+
+for name in "${ARCHIVES[@]}"; do
+    tarball="$(archive_name "$name")"
+    echo "Downloading ${tarball}..."
+    curl -fsSL -o "${WORK}/${tarball}" "${RELEASE_URL}/${tarball}"
+    expected=$(awk -v f="${tarball}" '$2 == f || $2 == "*" f {print $1}' "${WORK}/checksums.txt")
+    if [[ -z "$expected" ]]; then
+        echo "ERROR: ${tarball} not found in checksums.txt"
+        exit 1
+    fi
+    if [[ "$expected" != "$(sha256 "${WORK}/${tarball}")" ]]; then
+        echo "ERROR: checksum mismatch for ${tarball}"
+        exit 1
+    fi
+done
+echo "Checksums OK."
 
 # --- Verify signature (if cosign is available) ---
 if command -v cosign &>/dev/null; then
     echo "Downloading signature..."
-    curl -fsSL -o "${TMPDIR}/checksums.txt.sig" "${SIG_URL}"
-    curl -fsSL -o "${TMPDIR}/checksums.txt.pem" "${CERT_URL}"
+    curl -fsSL -o "${WORK}/checksums.txt.sig" "${RELEASE_URL}/checksums.txt.sig"
+    curl -fsSL -o "${WORK}/checksums.txt.pem" "${RELEASE_URL}/checksums.txt.pem"
     echo "Verifying cosign signature..."
-    # COSIGN fix (v0.1.1): --certificate-identity must match the OIDC subject
-    # of the GitHub Actions signing job, which is the WORKFLOW URL — not a login.
-    # "mhmhthegreat@github" never matched, so verification could only ever fail.
-    # The regexp anchors the workflow path so a tag on a fork whose workflow
-    # URL merely CONTAINS the repo name cannot pass.
+    # Only a workflow of this repository can produce a matching identity.
     if cosign verify-blob \
-        --certificate "${TMPDIR}/checksums.txt.pem" \
-        --signature "${TMPDIR}/checksums.txt.sig" \
-        --certificate-identity-regexp "^https://github\.com/mhmhthegreat/gopilot/\.github/workflows/" \
+        --certificate "${WORK}/checksums.txt.pem" \
+        --signature "${WORK}/checksums.txt.sig" \
+        --certificate-identity-regexp "^https://github\.com/mrmhthegreat/gopilot/\.github/workflows/" \
         --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-        "${TMPDIR}/checksums.txt"; then
+        "${WORK}/checksums.txt"; then
         echo "Signature OK."
     else
         echo "ERROR: signature verification failed!"
@@ -119,36 +121,33 @@ else
 fi
 
 # --- Extract ---
-echo "Extracting..."
-tar xzf "${TMPDIR}/${TARBALL}" -C "${TMPDIR}"
-if [[ ! -f "${TMPDIR}/${BINARY_NAME}" ]]; then
-    echo "ERROR: ${BINARY_NAME} not found in tarball"
-    exit 1
-fi
+for name in "${ARCHIVES[@]}"; do
+    tar xzf "${WORK}/$(archive_name "$name")" -C "${WORK}"
+    if [[ ! -f "${WORK}/${name}" ]]; then
+        echo "ERROR: ${name} not found in its archive"
+        exit 1
+    fi
+done
 
 # --- Install ---
 if $DRY_RUN; then
-    echo "Dry run: binary verified and ready at ${TMPDIR}/${BINARY_NAME}"
-    echo "Re-run without --dry-run to install."
+    echo "Dry run: the release is verified. Run again without --dry-run to install it."
     exit 0
 fi
 
-if [[ -w "$INSTALL_DIR" ]]; then
-    SUDO=""
-else
-    SUDO="sudo"
-fi
+SUDO=""
+[[ -w "$INSTALL_DIR" ]] || SUDO="sudo"
+for name in "${ARCHIVES[@]}"; do
+    $SUDO install -m 0755 "${WORK}/${name}" "${INSTALL_DIR}/${name}"
+    echo "Installed ${INSTALL_DIR}/${name}"
+done
 
-echo "Installing to ${INSTALL_DIR}/${BINARY_NAME}..."
-$SUDO install -m 0755 "${TMPDIR}/${BINARY_NAME}" "${INSTALL_DIR}/${BINARY_NAME}"
-
-echo ""
-echo "GoPilot Master installed to ${INSTALL_DIR}/${BINARY_NAME}"
 echo ""
 echo "Next steps:"
-echo "  1. Create a data directory: mkdir -p ~/.gopilot"
+echo "  1. Set the address your servers use to reach this machine:"
+echo "       export GOPILOT_MASTER_PUBLIC_URL=https://<this-host>:8444"
 echo "  2. Start the Master: ${BINARY_NAME}"
-echo "  3. It will prompt for a vault passphrase and print a setup token."
-echo "  4. Register the first admin using the setup token."
+echo "  3. Choose a vault passphrase. The Master writes a setup token to ~/.gopilot/setup-token."
+echo "  4. Open https://<this-host>:8443 and create the first admin with that token."
 echo ""
 echo "See docs/INSTALL.md for full instructions."

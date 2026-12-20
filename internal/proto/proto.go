@@ -8,7 +8,7 @@
 //   - Event: Agent -> Master. Asynchronous notifications (heartbeat, metrics,
 //     deploy progress, cert-rotation request).
 //
-// Design notes (see docs/ARCHITECTURE.md section 3.4 and 7):
+// Design notes (see docs/ARCHITECTURE.md):
 //   - Commands are Ed25519-signed, NOT encrypted with a second AES-GCM layer.
 //     mTLS already provides confidentiality and integrity; the signature adds
 //     application-level command integrity and a non-repudiation-free guarantee

@@ -13,16 +13,15 @@ package server
 
 import (
 	"database/sql"
-	"encoding/base64"
 	"errors"
-	"github.com/mhmhthegreat/gopilot/web"
+	"github.com/mrmhthegreat/gopilot/web"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/mhmhthegreat/gopilot/internal/auth"
-	"github.com/mhmhthegreat/gopilot/internal/vault"
+	"github.com/mrmhthegreat/gopilot/internal/auth"
+	"github.com/mrmhthegreat/gopilot/internal/vault"
 )
 
 // --- Health ---
@@ -228,6 +227,14 @@ func (s *Server) handleSetupTokenGenerate(c *gin.Context) {
 
 // --- Web UI ---
 
+// renderPage renders a UI page. Part of the response may already be on the
+// wire when a template fails, so the error can only be logged.
+func (s *Server) renderPage(c *gin.Context, data web.PageData) {
+	if err := s.renderer.RenderPageWithLayout(c.Writer, data); err != nil {
+		s.log.Error("render page", "page", data.Page, "err", err)
+	}
+}
+
 func (s *Server) handleLoginPage(c *gin.Context) {
 	data := web.PageData{
 		Title:     "Login",
@@ -235,7 +242,14 @@ func (s *Server) handleLoginPage(c *gin.Context) {
 		Nonce:     c.GetString("csp_nonce"),
 		Sealed:    s.vault.State() == vault.Sealed,
 	}
-	s.renderer.RenderLogin(c.Writer, data)
+	if exists, err := s.auth.AdminExists(); err != nil {
+		s.log.Error("login page: look up admin", "err", err)
+	} else {
+		data.FirstRun = !exists
+	}
+	if err := s.renderer.RenderLogin(c.Writer, data); err != nil {
+		s.log.Error("render login page", "err", err)
+	}
 }
 
 func (s *Server) handleDashboard(c *gin.Context) {
@@ -248,7 +262,7 @@ func (s *Server) handleDashboard(c *gin.Context) {
 		CSRFToken: s.csrfTokenForRequest(c),
 		Nonce:     c.GetString("csp_nonce"),
 	}
-	s.renderer.RenderPageWithLayout(c.Writer, data)
+	s.renderPage(c, data)
 }
 
 // --- helpers ---
@@ -274,17 +288,6 @@ func (s *Server) getVerificationTokenE() (string, error) {
 		return "", err
 	}
 	return val, nil
-}
-
-// getVerificationToken is the legacy wrapper kept for compatibility.
-func (s *Server) getVerificationToken() string {
-	v, _ := s.getVerificationTokenE()
-	return v
-}
-
-// decodeBase64 is a helper for vault-key decoding in tests.
-func decodeBase64(s string) ([]byte, error) {
-	return base64.StdEncoding.DecodeString(s)
 }
 
 // correlationID returns a short ID suitable for logging and client-facing

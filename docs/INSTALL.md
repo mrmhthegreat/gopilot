@@ -1,206 +1,166 @@
-# GoPilot Installation Guide
+# Installation
 
-## Prerequisites
+You install the **Master** once. GoPilot then installs the **Agent** on each server you add.
 
-- **Master host:** Linux (Ubuntu 22.04+ recommended), 1 GB RAM minimum, 10 GB disk
-- **Managed servers:** Linux (Ubuntu 22.04+), SSH access (key-based recommended)
-- **Go 1.26+** (only if building from source)
+## What you need
 
-## Option 1: Install from release (recommended)
+| | Requirements |
+|---|---|
+| Master | Linux, 1 GB of memory, ports 8443 and 8444 reachable |
+| Managed servers | Linux with systemd, and SSH access as root (key or password) |
+| For backups | `tar` and `zstd` on the managed server |
+| For deployments | `git` and the language tools (for example `node` and `npm`) on the managed server |
 
-Download the latest release from https://github.com/mhmhthegreat/gopilot/releases.
+## Option 1: release binaries
 
-### Verify the checksum and signature (mandatory)
-
-**Do NOT pipe to shell without verification.** Always download the checksum file and verify:
-
-```bash
-# Download the binary, checksums, and signature.
-wget https://github.com/mhmhthegreat/gopilot/releases/latest/download/gopilot-master-linux-amd64.tar.gz
-wget https://github.com/mhmhthegreat/gopilot/releases/latest/download/checksums.txt
-wget https://github.com/mhmhthegreat/gopilot/releases/latest/download/checksums.txt.pem
-wget https://github.com/mhmhthegreat/gopilot/releases/latest/download/checksums.txt.sig
-
-# Verify the checksum.
-sha256sum -c checksums.txt --ignore-missing
-
-# Verify the signature (requires cosign).
-cosign verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig \
-  --certificate-identity-regexp '^https://github\.com/mhmhthegreat/gopilot/\.github/workflows/' \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  checksums.txt
-
-# Extract.
-tar xzf gopilot-master-linux-amd64.tar.gz
-sudo mv gopilot-master /usr/local/bin/
-```
-
-### Using install.sh
+Install [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) first: the installer refuses to continue if it cannot check the signature.
 
 ```bash
-# Download install.sh (do NOT pipe to bash).
-curl -fsSLO https://github.com/mhmhthegreat/gopilot/releases/latest/download/install.sh
-chmod +x install.sh
-# Review it, then run:
-./install.sh
+curl -fsSLO https://github.com/mrmhthegreat/gopilot/releases/latest/download/install.sh
+less install.sh      # read it first
+bash install.sh
 ```
 
-`install.sh` verifies the checksum and signature before installing. It will refuse to install if verification fails.
+This installs `gopilot-master` and `gopilot-agent` in `/usr/local/bin`. The Master needs the Agent file to set up your servers. `bash install.sh --dry-run` only downloads and checks the files.
 
-Every release also contains the Agent (`gopilot-agent-*`) and CLI (`gopilot-cli-*`) archives, a software bill of materials (`*.spdx.json`), and signed build-provenance attestations. To check an archive against its attestation:
-
-```bash
-gh attestation verify gopilot-master-linux-amd64.tar.gz --repo mhmhthegreat/gopilot
-```
+Each release also has the [command line tool](CLI.md) (`gopilot-cli-*`).
 
 ## Option 2: Docker
 
-A multi-architecture image (amd64 and arm64) is published to GitHub Container Registry with every release.
-
 ```bash
-# Create the vault key once and keep it safe. Without it the vault cannot be unsealed.
-openssl rand -base64 32 > gopilot-vault.key
-chmod 600 gopilot-vault.key
+# Create the vault key once. Keep a copy somewhere safe.
+openssl rand -base64 32 > gopilot-vault.key && chmod 600 gopilot-vault.key
 
 docker run -d --name gopilot-master --restart unless-stopped \
   -p 8443:8443 -p 8444:8444 \
   -v gopilot-data:/var/lib/gopilot \
   -e GOPILOT_VAULT_KEY="$(cat gopilot-vault.key)" \
-  ghcr.io/mhmhthegreat/gopilot:latest
+  -e GOPILOT_MASTER_PUBLIC_URL="https://<this-host>:8444" \
+  ghcr.io/mrmhthegreat/gopilot:latest
 
-# The one-time setup token is printed at first start:
-docker logs gopilot-master
+docker exec gopilot-master cat /var/lib/gopilot/setup-token
 ```
 
-Or use the `docker-compose.yml` in the repository: put `GOPILOT_VAULT_KEY=...` in a `.env` file next to it and run `docker compose up -d`.
+There is also a `docker-compose.yml` in the repository. Put `GOPILOT_VAULT_KEY` and `GOPILOT_MASTER_PUBLIC_URL` in a `.env` file beside it.
 
-Port `8444` is the Agent listener. Expose it directly: it must not sit behind a proxy that terminates TLS, because Agents authenticate with client certificates.
+## Option 3: from source
 
-## Option 3: Build from source
+You need Go 1.26 or newer.
 
 ```bash
-git clone https://github.com/mhmhthegreat/gopilot.git
-cd gopilot
-
-# Build all three binaries.
-CGO_ENABLED=0 go build -ldflags="-s -w" -o gopilot-master ./cmd/master
-CGO_ENABLED=0 go build -ldflags="-s -w" -o gopilot-agent   ./cmd/agent
-CGO_ENABLED=0 go build -ldflags="-s -w" -o gopilot          ./cmd/cli
-
-# Move to /usr/local/bin.
-sudo mv gopilot-master gopilot-agent gopilot /usr/local/bin/
+git clone https://github.com/mrmhthegreat/gopilot.git && cd gopilot
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o gopilot-master ./cmd/master
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o gopilot-agent  ./cmd/agent
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o gopilot        ./cmd/cli
 ```
+
+Keep `gopilot-master` and `gopilot-agent` in the same directory.
 
 ## First run
 
-### 1. Start the Master
+**1. Start the Master.** Set the address your servers will use to reach it:
 
 ```bash
-# Create the data directory.
-mkdir -p ~/.gopilot
-
-# Start (interactive — it will prompt for a vault passphrase).
+export GOPILOT_MASTER_PUBLIC_URL=https://<this-host>:8444
 gopilot-master
 ```
 
-On first start, the Master:
-1. Generates an internal CA (Ed25519).
-2. Generates a TLS certificate (self-signed, TLS 1.3).
-3. Prompts for a **vault passphrase** (this protects all secrets; choose a strong one and back it up).
-4. Prints a **one-time setup token** to stdout and writes it to `~/.gopilot/setup-token` (mode 0600).
-5. Starts listening on `:8443` (web/API) and `:8444` (Agent mTLS).
+It asks for a **vault passphrase**, which protects all stored secrets. Choose a strong one and back it up: it cannot be recovered. The Master then writes a one-time **setup token** to `~/.gopilot/setup-token`. It is valid for 15 minutes; restart the Master to get a new one.
 
-### 2. Register the first admin
+**2. Create the first admin.** Open `https://<this-host>:8443`. Your browser warns about the certificate because the Master uses its own certificate authority. Continue, and fill in the form with the setup token, a username and a password. After that, the form is gone.
+
+You can also create the admin without a browser:
 
 ```bash
-SETUP=$(cat ~/.gopilot/setup-token)
-curl -k -X POST https://localhost:8443/api/auth/register \
-  -H 'Content-Type: application/json' \
-  -d "{\"setup_token\":\"$SETUP\",\"username\":\"admin\",\"password\":\"your-strong-password\"}"
+gopilot-master --init-admin --init-admin-user admin --init-admin-pass '<password>'
 ```
 
-Or use the `init-admin` subcommand (no HTTP):
+**3. Add a server.** Open **Servers, Add Server** and enter its address and SSH login. GoPilot shows the server's SSH host key. Compare it with the key on the server, then confirm. The server is online a few seconds later.
+
+The SSH login is only used for this step and is not stored.
+
+## Run the Master as a service
+
+Create a user, a data directory and a file with the settings:
 
 ```bash
-gopilot-master --init-admin --init-admin-user admin --init-admin-pass your-strong-password
+sudo useradd --system --home /var/lib/gopilot --create-home gopilot
+sudo install -d -m 0700 /etc/gopilot
+sudo tee /etc/gopilot/master.env >/dev/null <<EOF
+GOPILOT_DATA_DIR=/var/lib/gopilot
+GOPILOT_MASTER_PUBLIC_URL=https://<this-host>:8444
+GOPILOT_VAULT_KEY=$(openssl rand -base64 32)
+EOF
+sudo chmod 600 /etc/gopilot/master.env
 ```
-
-After the first admin is registered, the setup endpoint is permanently closed.
-
-### 3. Log in
-
-Open `https://your-master-ip:8443/` in your browser. You'll see a certificate warning (self-signed). Accept it (or install a Let's Encrypt cert — see DEPLOY.md).
-
-Log in with the admin credentials.
-
-### 4. Unseal the vault (after restarts)
-
-If you restart the Master, the vault starts **sealed**. Unseal it:
-
-- **Interactive:** `gopilot-master` will prompt for the passphrase.
-- **Env var (CI/automation):** `GOPILOT_VAULT_KEY=$(openssl rand -base64 32)` — set this on first run to initialize with a key, then on every restart. **Warning:** this weakens the at-rest story; prefer the passphrase for interactive deployments. See ARCHITECTURE.md section 7.
-
-## Installing the Agent on a managed server
-
-The Master installs the Agent automatically when you add a server via the UI ("+ Add Server"). The flow:
-
-1. Master SSH-connects to the server (key or password).
-2. Verifies the host key (TOFU — you confirm the fingerprint).
-3. Installs the Agent binary + systemd unit.
-4. Creates a one-time enrollment token.
-5. The Agent generates its own Ed25519 keypair, sends a CSR to the Master.
-6. The Master signs the CSR, returns the certificate.
-7. The Agent connects over mTLS and is ready.
-8. **The bootstrap SSH key is deleted from the vault** (unless you check "retain").
-
-## systemd services
-
-### Master
 
 `/etc/systemd/system/gopilot-master.service`:
 
 ```ini
 [Unit]
 Description=GoPilot Master
-After=network.target
+After=network-online.target
+Wants=network-online.target
 
 [Service]
-Type=simple
 User=gopilot
-ExecStart=/usr/local/bin/gopilot-master --data-dir /var/lib/gopilot
-Environment=GOPILOT_VAULT_KEY_FILE=/etc/gopilot/vault-key
+EnvironmentFile=/etc/gopilot/master.env
+ExecStart=/usr/local/bin/gopilot-master
 Restart=on-failure
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=/var/lib/gopilot
+ProtectHome=yes
 PrivateTmp=yes
+ReadWritePaths=/var/lib/gopilot
 
 [Install]
 WantedBy=multi-user.target
 ```
 
-### Agent
+```bash
+sudo systemctl enable --now gopilot-master
+sudo cat /var/lib/gopilot/setup-token
+```
 
-Installed automatically by the Master on each managed server at `/etc/systemd/system/gopilot-agent.service`.
+A vault key in a file lets the Master restart without you. Anyone who can read that file and the data directory can read your secrets. If you prefer to type a passphrase, start the Master by hand instead.
 
-## Configuration
+## Settings
 
-Config precedence: **flags > env (`GOPILOT_` prefix) > config file > defaults**.
+Flags win over environment variables, which win over the config file.
 
-See `.env.example` for all environment variables.
+| Variable | Default | Meaning |
+|---|---|---|
+| `GOPILOT_MASTER_PUBLIC_URL` | `https://localhost:8444` | Address your servers use to reach the Master. **Set this.** |
+| `GOPILOT_WEB_ADDR` | `:8443` | Web UI and API |
+| `GOPILOT_AGENT_ADDR` | `:8444` | Agent connections |
+| `GOPILOT_DATA_DIR` | `~/.gopilot` | Database, keys and certificates |
+| `GOPILOT_VAULT_KEY` | none | Base64 vault key, instead of a passphrase |
+| `GOPILOT_AGENT_BINARY_PATH` | beside the Master | Agent file to install on servers |
+| `GOPILOT_TRUSTED_PROXIES` | none | Proxies whose `X-Forwarded-For` is trusted (CIDR list) |
+| `GOPILOT_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 
-## Upgrading
+Port 8444 must not sit behind a proxy that ends TLS: Agents log in with client certificates.
 
-1. Download the new release (verify checksum + signature).
-2. Stop the Master: `systemctl stop gopilot-master`.
-3. Replace the binary: `sudo mv gopilot-master /usr/local/bin/`.
-4. Start the Master: `systemctl start gopilot-master`.
-5. Unseal the vault (if not using `GOPILOT_VAULT_KEY`).
+If your servers have a different CPU type than the Master, point `GOPILOT_AGENT_BINARY_PATH` at the Agent for that type before adding them.
 
-Migrations run automatically on startup.
+## Upgrade
 
-## Getting help
+1. Back up the data directory.
+2. Install the new version the same way as before.
+3. Restart the Master. Database changes are applied on start.
 
-- **Docs:** https://mhmhthegreat.github.io/gopilot/
-- **Issues:** https://github.com/mhmhthegreat/gopilot/issues
-- **Security:** mrmhthegreat@gmail.com (see SECURITY.md)
+## Uninstall
+
+On a managed server:
+
+```bash
+sudo systemctl disable --now gopilot-agent
+sudo rm -rf /etc/systemd/system/gopilot-agent.service /usr/local/bin/gopilot-agent /etc/gopilot /var/lib/gopilot
+```
+
+Your sites and apps keep running. Then remove the server in the web UI.
+
+## Help
+
+- Questions and bugs: [GitHub issues](https://github.com/mrmhthegreat/gopilot/issues)
+- Security problems: see the [security policy](../SECURITY.md)

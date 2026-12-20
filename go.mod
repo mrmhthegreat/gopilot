@@ -1,4 +1,4 @@
-module github.com/mhmhthegreat/gopilot
+module github.com/mrmhthegreat/gopilot
 
 go 1.26.0
 
@@ -12,6 +12,7 @@ require (
 	github.com/gorilla/websocket v1.5.3
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/crypto v0.61.0
+	golang.org/x/term v0.49.0
 	modernc.org/sqlite v1.29.10
 )
 

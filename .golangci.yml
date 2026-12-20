@@ -1,0 +1,21 @@
+version: "2"
+
+linters:
+  default: standard
+  settings:
+    errcheck:
+      exclude-functions:
+        # Rollback after a successful Commit returns an expected error.
+        - (*database/sql.Tx).Rollback
+        # These only fail on a closed connection; the next read or write
+        # reports that.
+        - (*github.com/gorilla/websocket.Conn).SetReadDeadline
+        - (*github.com/gorilla/websocket.Conn).SetWriteDeadline
+  exclusions:
+    presets:
+      # Close, Remove and print calls in cleanup paths. Files being written
+      # still check Close explicitly where a lost write matters.
+      - std-error-handling
+    rules:
+      - path: _test\.go
+        linters: [errcheck]

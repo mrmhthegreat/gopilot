@@ -2,7 +2,7 @@ package auth
 
 // password.go: Argon2id password hashing and verification.
 //
-// Parameters (see docs/ARCHITECTURE.md section 4.2):
+// Parameters (see docs/ARCHITECTURE.md):
 //   - 64 MB memory
 //   - 3 iterations
 //   - 4 threads

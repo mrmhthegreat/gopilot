@@ -9,7 +9,7 @@ package server
 //     /agent/renew (re-authenticated by the existing client cert), and
 //     /agent (WebSocket, client-cert required in-handler).
 //
-// See docs/ARCHITECTURE.md section 5.2.
+// See docs/ARCHITECTURE.md
 
 import (
 	"crypto/tls"
@@ -24,8 +24,8 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	"github.com/mhmhthegreat/gopilot/internal/agenthub"
-	"github.com/mhmhthegreat/gopilot/internal/ca"
+	"github.com/mrmhthegreat/gopilot/internal/agenthub"
+	"github.com/mrmhthegreat/gopilot/internal/ca"
 )
 
 // AgentListener holds the :8444 listener and its dependencies.

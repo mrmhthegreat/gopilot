@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mhmhthegreat/gopilot/internal/audit"
-	"github.com/mhmhthegreat/gopilot/internal/auth"
-	"github.com/mhmhthegreat/gopilot/internal/notify"
+	"github.com/mrmhthegreat/gopilot/internal/audit"
+	"github.com/mrmhthegreat/gopilot/internal/auth"
+	"github.com/mrmhthegreat/gopilot/internal/notify"
 	_ "modernc.org/sqlite"
 )
 

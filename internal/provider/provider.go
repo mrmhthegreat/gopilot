@@ -17,7 +17,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/mhmhthegreat/gopilot/internal/server/hosts"
+	"github.com/mrmhthegreat/gopilot/internal/server/hosts"
 )
 
 // Registry holds the available providers.

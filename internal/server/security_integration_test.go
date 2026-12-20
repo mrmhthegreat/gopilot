@@ -47,12 +47,12 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/mhmhthegreat/gopilot/internal/agent"
-	"github.com/mhmhthegreat/gopilot/internal/agenthub"
-	"github.com/mhmhthegreat/gopilot/internal/auth"
-	"github.com/mhmhthegreat/gopilot/internal/ca"
-	"github.com/mhmhthegreat/gopilot/internal/proto"
-	"github.com/mhmhthegreat/gopilot/internal/vault"
+	"github.com/mrmhthegreat/gopilot/internal/agent"
+	"github.com/mrmhthegreat/gopilot/internal/agenthub"
+	"github.com/mrmhthegreat/gopilot/internal/auth"
+	"github.com/mrmhthegreat/gopilot/internal/ca"
+	"github.com/mrmhthegreat/gopilot/internal/proto"
+	"github.com/mrmhthegreat/gopilot/internal/vault"
 	_ "modernc.org/sqlite"
 )
 

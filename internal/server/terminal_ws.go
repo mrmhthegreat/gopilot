@@ -1,8 +1,8 @@
 package server
 
 // terminal_ws.go: the REAL web terminal (PTY) browser endpoint + the 2FA
-// re-auth ticket flow (G16; docs/THREAT_MODEL.md section 6.3, docs/
-// ARCHITECTURE.md section 8.4).
+// re-auth ticket flow (G16; docs/THREAT_MODEL.md, docs/
+// ARCHITECTURE.md).
 //
 // Data path:
 //

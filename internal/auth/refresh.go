@@ -2,7 +2,7 @@ package auth
 
 // refresh.go: rotating refresh tokens with reuse detection.
 //
-// Design (see docs/ARCHITECTURE.md section 4.3):
+// Design (see docs/ARCHITECTURE.md):
 //   - Each refresh token is a random 256-bit value, SHA-256 hashed in the DB.
 //   - Tokens are grouped into a "chain" (UUID) per login session.
 //   - On refresh: the current token is marked used, a new token in the same
