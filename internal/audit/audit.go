@@ -162,9 +162,10 @@ func (j *Journal) Verify() (*VerifyResult, error) {
 			})
 			// continue checking the rest
 		}
-		// Recompute the hash.
+		// Recompute the hash. Constant-time compare: e.Hash may be
+		// attacker-controlled if the DB was tampered with.
 		want := j.computeHash(&e)
-		if e.Hash != want {
+		if !hmac.Equal([]byte(e.Hash), []byte(want)) {
 			result.Valid = false
 			result.Breaks = append(result.Breaks, Break{
 				Seq:    e.Seq,

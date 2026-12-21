@@ -132,7 +132,7 @@ func maskAny(v any) any {
 		return maskStruct(rv)
 	case reflect.Map:
 		return maskMap(rv)
-	case reflect.Ptr:
+	case reflect.Pointer:
 		if rv.IsNil() {
 			return v
 		}

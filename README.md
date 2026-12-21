@@ -133,4 +133,4 @@ Bug reports, ideas and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIB
 
 ## License
 
-[MIT](LICENSE) &copy; 2026 mrmhthegreat
+[MIT](LICENSE) &copy; 2026 Hassaan Ahmad

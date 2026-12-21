@@ -1,6 +1,6 @@
 # Contributing to GoPilot
 
-**Maintainer:** [mrmhthegreat](https://github.com/mrmhthegreat)
+**Maintainer:** Hassaan Ahmad ([mrmhthegreat](https://github.com/mrmhthegreat)) — mrmhthegreat@gmail.com
 
 Thank you for your interest in contributing to GoPilot! This project is built with a security-first mindset, so contributions must follow the guidelines below.
 
