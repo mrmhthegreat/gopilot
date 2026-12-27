@@ -6,7 +6,7 @@
 # Build: docker build -t gopilot/master .
 # Run:   docker run -p 8443:8443 -p 8444:8444 -v gopilot-data:/var/lib/gopilot gopilot/master
 
-FROM golang:1.26-alpine AS builder
+FROM golang:1.27-alpine AS builder
 
 WORKDIR /src
 COPY go.mod go.sum ./
